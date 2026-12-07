@@ -1,0 +1,51 @@
+#!/bin/sh
+# M13 Linux — Stage 1 initramfs
+# Samsung Galaxy M13 SM-M135FU / Exynos 850 / 4.19.198
+# Safety: NO partition writes. /data NOT mounted. Read-only operation.
+
+# Redirect to kernel log
+exec 1>/dev/console 2>/dev/console
+
+echo ""
+echo "============================================"
+echo " M13 Linux initramfs v0.1"
+echo " Samsung Galaxy M13 SM-M135FU / Exynos 850"
+echo "============================================"
+
+# Essential pseudo-filesystems
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t devtmpfs none /dev 2>/dev/null || {
+    mount -t tmpfs tmpfs /dev
+    mdev -s 2>/dev/null
+}
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+
+echo "Kernel: $(uname -r)"
+hostname m13-linux
+
+# USB RNDIS gadget networking (host PC debug channel)
+# Samsung Exynos uses USB gadget via DWC3
+modprobe g_ether 2>/dev/null
+modprobe usb_f_rndis 2>/dev/null
+sleep 2
+
+# Configure USB ethernet
+ip addr add 192.168.42.1/24 dev usb0 2>/dev/null && \
+  ip link set usb0 up 2>/dev/null && \
+  echo "[OK] USB network: 192.168.42.1" || \
+  echo "[WARN] USB network not available"
+
+echo ""
+echo "Debug:"
+echo "  Serial console: /dev/ttySAC0 (or framebuffer)"
+echo "  USB RNDIS: 192.168.42.1 (if host PC detects gadget)"
+echo "  SSH: dropbear NOT built (pending static arm64 build)"
+echo ""
+echo "SAFETY: Android partitions are NOT mounted."
+echo "        /data (userdata) is NOT accessible."
+echo "        No writes to any device partition."
+echo ""
+echo "Dropping to shell..."
+exec /bin/sh
