@@ -1,0 +1,78 @@
+# ============================================================
+# PocketLinux M13 — .gitignore
+# Private, sensitive and binary files excluded from public repo
+# ============================================================
+
+# ── Private device backups (NEVER publish) ──────────────────
+backups/
+*.img
+*.img.orig
+*.img.crlf_corrupt
+SHA256SUMS.txt
+BACKUP_MANIFEST.md
+
+# ── EFS / modem / identity (NEVER publish) ──────────────────
+efs/
+*efs*.img
+*modem*.img
+*radio*.img
+*IMEI*
+*imei*
+
+# ── SSH keys (NEVER publish) ────────────────────────────────
+*.pem
+*.key
+id_rsa
+id_ed25519
+authorized_keys
+known_hosts
+dropbear_*_host_key
+
+# ── Kernel build output (large binaries) ────────────────────
+/build/
+out/
+*.o
+*.a
+*.ko
+*.order
+*.cmd
+.tmp_*
+modules.builtin*
+Module.symvers
+vmlinux
+vmlinux.o
+
+# ── Large artifacts (provide checksums + download instructions instead) ──
+artifacts/*.img
+artifacts/*.gz
+artifacts/*.dtb
+# Keep: artifacts/SHA256SUMS.txt  artifacts/BUILD_INFO.md
+
+# ── Logs and temporary files ────────────────────────────────
+logs/
+*.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+
+# ── Python / Node ────────────────────────────────────────────
+__pycache__/
+*.pyc
+node_modules/
+.env
+.env.*
+
+# ── Sensitive docs ───────────────────────────────────────────
+docs/BACKUP_MANIFEST.md
+docs/RECOVERY_PRIVATE.md
+*PRIVATE*
+*SENSITIVE*
+*private*
+
+# ── Compiled rootfs images ──────────────────────────────────
+rootfs/*.img
+rootfs/*.tar.gz
+
+# BusyBox binary (ARM64 static — build from source per BUILD_GUIDE.md)
+initramfs/bin/busybox

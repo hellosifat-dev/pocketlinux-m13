@@ -1,0 +1,17 @@
+# Default: LF for all text files
+* text=auto eol=lf
+
+# Shell scripts — always LF
+*.sh text eol=lf
+initramfs/init text eol=lf
+
+# Binary files — no conversion
+*.img binary
+*.gz binary
+*.dtb binary
+*.ko binary
+kernel/configs/* text eol=lf
+
+# DTS files — text with LF
+*.dts text eol=lf
+*.dtsi text eol=lf
