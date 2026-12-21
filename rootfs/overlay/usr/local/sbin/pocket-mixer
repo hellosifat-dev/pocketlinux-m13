@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""Sets the sound card's switches from Android's mixer_paths.xml, as Android's audio service does.
+
+  pocket-mixer PATH...      apply the defaults, then each named path (e.g. media-speaker)
+  pocket-mixer --list       the names of all paths
+
+The file comes from the phone's own vendor partition: /vendor/etc/mixer_paths.xml.
+"""
+import subprocess
+import sys
+import xml.etree.ElementTree as ET     # a root-owned file of the phone, not input from outside
+
+FILE = "/vendor/etc/mixer_paths.xml"
+
+
+def controls(node, paths, out):
+    """The switches of a path, with the paths it names (as empty <path name=.../>) in their place."""
+    for child in node:
+        if child.tag == "ctl":
+            out.append((child.get("name"), child.get("value"), child.get("id")))
+        elif child.tag == "path" and child.get("name") in paths:
+            controls(paths[child.get("name")], paths, out)
+    return out
+
+
+def main(args):
+    root = ET.parse(FILE).getroot()
+    paths = {p.get("name"): p for p in root.findall("path")}
+    if args == ["--list"]:
+        print("\n".join(paths))
+        return 0
+    todo = [(n, v, i) for n, v, i in ((c.get("name"), c.get("value"), c.get("id")) for c in root.findall("ctl"))]
+    for name in args:
+        if name not in paths:
+            print(f"no path {name}", file=sys.stderr)
+            return 1
+        todo += controls(paths[name], paths, [])
+    failed = 0
+    for name, value, index in todo:
+        if index is not None:
+            # one element of an array control: read it, change that element, write it back
+            now = subprocess.run(["amixer", "-c", "0", "cget", f"name={name}"], capture_output=True, text=True).stdout
+            found = [x for x in now.splitlines() if x.strip().startswith(": values=")]
+            if not found:
+                failed += 1
+                continue
+            values = found[0].split("=", 1)[1].split(",")
+            values[int(index)] = value
+            value = ",".join(values)
+        if all(x.lstrip("-").isdigit() for x in value.split()):
+            value = ",".join(value.split())      # numbers for several channels
+        result = subprocess.run(["amixer", "-q", "-c", "0", "cset", f"name={name}", value],
+                                capture_output=True, text=True)
+        failed += result.returncode != 0
+    print(f"{len(todo) - failed} switches set, {failed} not found")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

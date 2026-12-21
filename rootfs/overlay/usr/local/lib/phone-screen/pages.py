@@ -3,6 +3,7 @@
 import collections
 import glob
 import json
+import math
 import os
 import platform
 import pwd
@@ -321,11 +322,26 @@ def programs(old={}):
     return sorted(result, reverse=True)
 
 
+def sensors():
+    """The motion sensor, when it is on (pocket-hw sensors on, or the menu of the buttons)."""
+    if not int(read("/sys/class/sensors/ssp_sensor/enable", "0") or 0) & 2:
+        return []
+    try:
+        x, y, z = (int(v) / 4096 for v in read("/sys/class/sensors/accelerometer_sensor/raw_data", "0,0,0").split(",")[:3])
+    except ValueError:
+        return []
+    tilt = math.degrees(math.atan2(math.hypot(x, z), y))
+    side = "upright" if tilt < 20 else "lying flat" if tilt > 70 else "leaning"
+    return box("Motion sensor", [f"{'Position':<10}{side}, {tilt:.0f}° from upright",
+                                 f"{'Gravity':<10}x {x:+.2f}  y {y:+.2f}  z {z:+.2f} g"])
+
+
 def monitor(load, facts, art):
     out = [""] + box("Processor", [meter("CPU", load.cores[0], f"{load.cores[0] * 100:3.0f}%  {heat()} °C"),
                                    f"{'History':<8}" + graph(load.cpu, 51, BLUE, 1), ""]
                      + [meter(f"Core {i}", x, f"{x * 100:3.0f}%") for i, x in enumerate(load.cores[1:])])
     out += box("Storage", [*memory(), disk(), *sdcard(), battery(facts)])
+    out += sensors()
     rows = [f"{name[:34]:<36}{cpu:5.1f}%  {size:6.0f} MB" for cpu, size, name in programs()[:22]]
     return out + box("Busiest programs", [paint(f"{'Name':<36}{'CPU':>6}  {'Memory':>9}", ORANGE)] + rows)
 
@@ -392,12 +408,13 @@ def help_page(load, facts, art):
             yield paint(f"{key:<26}", GREEN) + text
 
     about = [f"{facts.system}, based on {facts.base}", paint("Free software, GPL-2.0", DIM)]
-    return [""] + box("About", about) + box("Buttons of the phone", rows((("Volume", "next or previous tab"), ("Power", "light on or off")))) \
+    return [""] + box("About", about) + box("Buttons of the phone", rows((("Volume", "next or previous tab"), ("Power", "light on or off"),
+                                                                              ("Power, held", "menu: Wi-Fi, flashlight, sensor ...")))) \
         + box("From a computer, over SSH", rows((("phone-screen", "type here, on this screen"), ("phone-screen run CMD", "run a command here"),
                                                  ("phone-screen tab Logs", "show a tab"), ("phone-screen light 40", "brightness in percent"),
                                                  ("phone-screen theme NAME", "cognova, sampan (light) or ubuntu")))) \
         + box("Wi-Fi", rows((("pocket-wifi", "saved networks"), ("pocket-wifi add NAME PASS", "save a network"),
-                             ("pocket-wifi setup", "own hotspot to choose one"), ("", paint("It starts by itself with no Wi-Fi.", DIM))))) \
+                             ("pocket-wifi setup", "own hotspot, also by itself"), ("pocket-hw", "flashlight, vibration, sensor")))) \
         + box("Where things are", rows((("pocket", "logo and state of the server"), ("/srv/apps", "a folder for each app"), ("docker compose up -d", "start an app"),
                                         ("docker compose logs -f", "what an app says"), ("journalctl -f", "what the system says"))))
 

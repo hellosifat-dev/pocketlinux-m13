@@ -1,18 +1,37 @@
 #!/usr/bin/python3
-"""Buttons of the phone: Power switches the light of the screen, Volume changes the tab."""
+"""Buttons of the phone.
+
+Power switches the light of the screen, Volume changes the tab.
+Power, held for a second, opens the menu: Volume moves, Power chooses, holding Power closes it.
+In the keyboard for a password, holding Power jumps to the next group of keys (a, 0, A, -, Delete).
+The menu sets up Wi-Fi (also with a password typed by the buttons), the flashlight, the motion
+sensor and the screen light, and restarts or switches off the phone. Its state goes to
+/run/phone-menu/state.json, which phone-screen/menu.py shows in the tab Menu.
+"""
 import glob
+import json
+import os
 import select
 import struct
 import subprocess
+import time
 
 EVENT = struct.Struct("llHHi")
 EV_KEY, DOWN, UP, POWER = 1, 114, 115, 116
 LIGHT = "/sys/class/backlight/panel/brightness"
 MAX = "/sys/class/backlight/panel/max_brightness"
 SAVED = "/var/lib/pocket/screen-light"       # percent, written by phone-screen light
+STATE = "/run/phone-menu/state.json"
+VIEW = "/usr/local/lib/phone-screen/menu.py"
+CONF = "/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+HOLD, REPEAT_AFTER, REPEAT_EVERY, IDLE = 0.8, 0.5, 0.12, 90
+CHARS = ("abcdefghijklmnopqrstuvwxyz" "0123456789" "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+         "-_.@!#$%&*+=?/:;,'\"()[]{}<>~^|\\` ")
+KEYS = list(CHARS) + ["[Delete]", "[Join]", "[Cancel]"]
+GROUPS = [KEYS.index(k) for k in ("a", "0", "A", "-", "[Delete]")]     # Power, held, jumps between them
 
 
-def read(path, default):
+def read(path, default=""):
     try:
         with open(path) as f:
             return f.read().strip() or default
@@ -20,8 +39,9 @@ def read(path, default):
         return default
 
 
-def light(on):
-    level = int(read(MAX, "306")) * int(read(SAVED, "50")) // 100 if on else 0
+def light(on, percent=None):
+    percent = percent or int(read(SAVED, "50"))
+    level = int(read(MAX, "306")) * percent // 100 if on else 0
     with open(LIGHT, "w") as f:
         f.write(str(level))
 
@@ -30,17 +50,295 @@ def is_on():
     return read(LIGHT, "0") != "0"
 
 
-paths = [p for p in glob.glob("/dev/input/by-path/*-event") if any(x in p for x in ("power-keys", "gpio_keys"))]
-buttons = [open(p, "rb", buffering=0) for p in paths]
-while True:
-    for button in select.select(buttons, [], [])[0]:
-        _, _, kind, code, value = EVENT.unpack(button.read(EVENT.size))
-        if (kind, value) != (EV_KEY, 1):
-            continue
-        if code == POWER:
-            light(not is_on())
-        elif code in (UP, DOWN):
-            if is_on():
-                subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone",
-                                "next-window" if code == UP else "previous-window", "-t", "phone"], check=False)
-            light(True)
+def tmux(*args):
+    return subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone", *args],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def run(*command, timeout=60):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def wifi_now():
+    status = dict(x.split("=", 1) for x in run("wpa_cli", "-i", "wlan0", "status").splitlines() if "=" in x)
+    if status.get("wpa_state") != "COMPLETED":
+        return None, None
+    return status.get("ssid"), status.get("ip_address")
+
+
+def saved_networks():
+    return [line.strip().removesuffix("(open)").strip() for line in run("pocket-wifi").splitlines()
+            if line.startswith("  ") and line.strip()] if os.path.exists(CONF) else []
+
+
+class Menu:
+    """A stack of screens. A screen: title, items (label, action or None), a note, and the cursor."""
+
+    def __init__(self):
+        self.stack, self.last = [], time.monotonic()
+        self.before = None
+
+    @property
+    def open(self):
+        return bool(self.stack)
+
+    # showing
+    def show(self, note=None):
+        if note is not None and self.stack:
+            self.stack[-1]["note"] = note
+        top = self.stack[-1]
+        data = {"title": top["title"], "note": top.get("note", ""), "cursor": top["cursor"],
+                "items": [[label, action is not None] for label, action in top["items"]],
+                "keyboard": top.get("keyboard")}
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE + ".new", "w") as f:
+            json.dump(data, f)
+        os.replace(STATE + ".new", STATE)
+
+    def push(self, title, items, note="", **extra):
+        start = next((i for i, (_, action) in enumerate(items) if action), 0)
+        self.stack.append({"title": title, "items": items, "note": note, "cursor": start, **extra})
+        self.show()
+
+    def back(self):
+        self.stack.pop()
+        if self.stack:
+            self.refresh()
+        else:
+            self.close()
+
+    def refresh(self):
+        """Builds the top screen again, so values such as on or off are current."""
+        top = self.stack[-1]
+        if top.get("build"):
+            cursor = top["cursor"]
+            self.stack[-1] = dict(top, items=top["build"]())
+            self.stack[-1]["cursor"] = min(cursor, len(self.stack[-1]["items"]) - 1)
+        self.show()
+
+    def start(self):
+        self.before = tmux("display", "-p", "-t", "phone", "#{window_name}") or "Home"
+        light(True)
+        self.stack = []
+        self.push("Menu", self.main(), build=self.main)
+        if not tmux("list-windows", "-t", "phone", "-F", "#W").count("Menu"):
+            tmux("new-window", "-n", "Menu", "-t", "phone:", f"exec {VIEW}")
+        tmux("select-window", "-t", "phone:Menu")
+
+    def close(self):
+        self.stack = []
+        try:
+            os.remove(STATE)
+        except OSError:
+            pass
+        time.sleep(0.3)
+        tmux("kill-window", "-t", "phone:Menu")
+        tmux("select-window", "-t", f"phone:{self.before or 'Home'}")
+
+    # keys
+    def move(self, step):
+        top = self.stack[-1]
+        if top.get("keyboard"):
+            board = top["keyboard"]
+            board["at"] = (board["at"] + step) % len(KEYS)
+            board["key"] = KEYS[board["at"]]
+        else:
+            n = len(top["items"])
+            for _ in range(n):
+                top["cursor"] = (top["cursor"] + step) % n
+                if top["items"][top["cursor"]][1]:
+                    break
+        self.show()
+
+    def jump(self):
+        """In the keyboard: on to the next group of keys."""
+        board = self.stack[-1]["keyboard"]
+        board["at"] = next((g for g in GROUPS if g > board["at"]), GROUPS[0])
+        board["key"] = KEYS[board["at"]]
+        self.show()
+
+    def choose(self):
+        top = self.stack[-1]
+        if top.get("keyboard"):
+            return self.type_key()
+        label, action = top["items"][top["cursor"]]
+        if action:
+            action()
+
+    # the screens
+    def main(self):
+        ssid, _ = wifi_now()
+        torch = read("/sys/class/camera/flash/rear_flash", "0") not in ("0", "")
+        motion = bool(int(read("/sys/class/sensors/ssp_sensor/enable", "0") or 0) & 2)
+        return [(f"Wi-Fi            {ssid or 'not connected'}"[:44], self.wifi),
+                (f"Flashlight       {'on' if torch else 'off'}", lambda: self.toggle("pocket-hw", "torch", "off" if torch else "on")),
+                (f"Motion sensor    {'on' if motion else 'off'}", lambda: self.toggle("pocket-hw", "sensors", "off" if motion else "on")),
+                ("Beep and vibrate", lambda: (run("pocket-hw", "vibrate", "600"), run("pocket-hw", "beep"))),
+                (f"Screen light     {read(SAVED, '50')}%", self.brightness),
+                ("Restart the phone", lambda: self.confirm("Restart the phone?", ["systemctl", "reboot"])),
+                ("Switch the phone off", lambda: self.confirm("Switch the phone off?", ["systemctl", "poweroff"])),
+                ("Close", self.close)]
+
+    def toggle(self, *command):
+        run(*command)
+        self.refresh()
+
+    def brightness(self):
+        def pick(p):
+            with open(SAVED, "w") as f:
+                f.write(f"{p}\n")
+            light(True, p)
+            self.back()
+        self.push("Screen light", [(f"{p}%", lambda p=p: pick(p)) for p in (10, 25, 50, 75, 100)] + [("Back", self.back)])
+
+    def confirm(self, question, command):
+        def yes():
+            self.show(note="Bye.")
+            time.sleep(1)
+            subprocess.Popen(command)
+        self.push(question, [("No, back", self.back), ("Yes", yes)])
+
+    def wifi(self):
+        self.push("Wi-Fi", self.wifi_items(), build=self.wifi_items)
+
+    def wifi_items(self):
+        ssid, address = wifi_now()
+        hotspot = subprocess.run(["systemctl", "-q", "is-active", "pocket-setup"]).returncode == 0
+        return [(f"Connected to {ssid}, {address}" if ssid else "Not connected", None),
+                ("Choose a network", self.scan),
+                (f"Setup hotspot    {'on' if hotspot else 'off'}",
+                 lambda: self.hotspot(not hotspot)),
+                ("Forget a network", self.forget),
+                ("Back", self.back)]
+
+    def scan(self):
+        self.push("Choose a network", [("Looking for networks...", None)])
+        saved = set(saved_networks())
+        found = []
+        for line in run("pocket-wifi", "scan").splitlines():
+            bars, rest = line[:5].strip(), line[5:]
+            locked = "🔒" in rest
+            name = rest.split("🔒", 1)[1].strip() if locked else rest.split("dBm", 1)[1].strip()
+            if name:
+                found.append((bars, name, locked))
+        items = [(f"{bars:<5}{name[:30]}{'  saved' if name in saved else '' if locked else '  open'}",
+                  lambda n=name, l=locked, s=name in saved: self.pick(n, l, s)) for bars, name, locked in found[:14]]
+        self.stack[-1]["items"] = items + [("Look again", lambda: (self.stack.pop(), self.scan())), ("Back", self.back)]
+        self.stack[-1]["cursor"] = 0
+        self.show(note="" if found else "No networks in reach.")
+
+    def pick(self, name, locked, saved):
+        if saved or not locked:
+            self.join(name, "")
+        else:
+            self.push(f"Password for {name}", [], keyboard={"name": name, "text": "", "at": 0, "key": KEYS[0]})
+
+    def type_key(self):
+        board = self.stack[-1]["keyboard"]
+        key = KEYS[board["at"]]
+        if key == "[Delete]":
+            board["text"] = board["text"][:-1]
+        elif key == "[Cancel]":
+            return self.back()
+        elif key == "[Join]":
+            if len(board["text"]) < 8:
+                return self.show(note="A Wi-Fi password has at least 8 characters.")
+            return self.join(board["name"], board["text"])
+        elif len(board["text"]) < 63:
+            board["text"] += key
+        self.show(note="")
+
+    def join(self, name, password):
+        self.show(note=f"Joining {name} ...")
+        result = subprocess.run(["pocket-wifi", "add", name, *([password] if password else [])],
+                                capture_output=True, text=True)
+        if result.returncode:
+            return self.show(note=result.stderr.strip() or "That did not work.")
+        for _ in range(25):
+            time.sleep(1)
+            ssid, address = wifi_now()
+            if ssid == name and address:
+                while len(self.stack) > 2:     # back to the Wi-Fi screen
+                    self.stack.pop()
+                self.refresh()
+                return self.show(note=f"Connected to {name}: {address}")
+        self.show(note=f"Not connected yet. If the password was wrong, choose {name} again.")
+
+    def hotspot(self, on):
+        self.show(note="Starting the hotspot ..." if on else "")
+        run("pocket-wifi", "setup", "on" if on else "off")
+        self.refresh()
+        if on:
+            self.show(note="On. Its name, password and code are in the tab Network.")
+
+    def forget(self):
+        def drop(name):
+            run("pocket-wifi", "remove", name)
+            self.back()
+            self.show(note=f"Forgot {name}.")
+        names = saved_networks()
+        self.push("Forget a network", [(n[:40], lambda n=n: drop(n)) for n in names] + [("Back", self.back)])
+
+
+def main():
+    paths = [p for p in glob.glob("/dev/input/by-path/*-event") if any(x in p for x in ("power-keys", "gpio_keys"))]
+    buttons = [open(p, "rb", buffering=0) for p in paths]
+    menu = Menu()
+    held = {}           # code: (time pressed, time of the last repeat)
+    power_done = False  # the long press already acted
+    while True:
+        now = time.monotonic()
+        timeout = None
+        if held:
+            timeout = 0.05
+        elif menu.open:
+            timeout = 1
+        ready = select.select(buttons, [], [], timeout)[0]
+        now = time.monotonic()
+        for button in ready:
+            _, _, kind, code, value = EVENT.unpack(button.read(EVENT.size))
+            if kind != EV_KEY or code not in (UP, DOWN, POWER) or value == 2:
+                continue
+            menu.last = now
+            if value == 1:
+                held[code] = (now, now)
+                if code == POWER:
+                    power_done = False
+                elif menu.open:
+                    menu.move(-1 if code == UP else 1)
+                elif is_on():
+                    tmux("next-window" if code == UP else "previous-window", "-t", "phone")
+                else:
+                    light(True)
+            else:
+                held.pop(code, None)
+                if code == POWER and not power_done:
+                    if menu.open:
+                        try:
+                            menu.choose()
+                        except Exception as problem:      # one bad action must not end the buttons
+                            menu.show(note=f"Error: {problem}"[:60])
+                    else:
+                        light(not is_on())
+        # long presses and repeats
+        if POWER in held and not power_done and now - held[POWER][0] >= HOLD:
+            power_done = True
+            if menu.open and menu.stack[-1].get("keyboard"):
+                menu.jump()
+            elif menu.open:
+                menu.close()
+            else:
+                menu.start()
+        if menu.open:
+            for code in (UP, DOWN):
+                if code in held and now - held[code][0] >= REPEAT_AFTER and now - held[code][1] >= REPEAT_EVERY:
+                    held[code] = (held[code][0], now)
+                    menu.move(-1 if code == UP else 1)
+            if not held and now - menu.last > IDLE:
+                menu.close()
+
+
+main()

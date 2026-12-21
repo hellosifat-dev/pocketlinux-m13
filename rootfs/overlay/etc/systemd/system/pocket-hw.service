@@ -1,0 +1,11 @@
+[Unit]
+Description=Start the sensor hub and restore the motion sensor setting
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pocket-hw boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

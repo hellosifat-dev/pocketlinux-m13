@@ -1,12 +1,12 @@
 #!/bin/bash
-# Usage: build-rootfs.sh OUT.img SIZE_MB PUBKEY [VENDOR_WIFI_DIR]
+# Usage: build-rootfs.sh OUT.img SIZE_MB PUBKEY [VENDOR_WIFI_DIR] [VENDOR_DIR]
 # Builds an Ubuntu 24.04 arm64 root filesystem (ext4 image). Run as root on an x86 host with
 # debootstrap and qemu-user-static. Nothing personal is stored in this script.
 set -e
-OUT=$1; SIZE=$2; KEY=$3; WIFI=$4
+OUT=$1; SIZE=$2; KEY=$3; WIFI=$4; VENDOR=$5
 W=${WORKDIR:-/root/m13-build/rootfs-work}
 rm -rf "$W"; mkdir -p "$W"
-debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,docker.io,docker-compose-v2,auditd,git,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono,hostapd,dnsmasq-base,qrencode \
+debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,docker.io,docker-compose-v2,auditd,git,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono,hostapd,dnsmasq-base,qrencode,alsa-utils \
   noble "$W" http://ports.ubuntu.com/ubuntu-ports
 echo server-m13 > "$W/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 server-m13\n' > "$W/etc/hosts"
@@ -56,7 +56,7 @@ S
 # files shared with the Poco M3 server: name, greeting, zram swap, Wi-Fi watch, charge limit
 (cd "$(dirname "$0")/overlay" && find . -type f) | while read -r f; do
   install -D -m644 "$(dirname "$0")/overlay/$f" "$W/$f"; done
-chmod 755 "$W"/usr/local/bin/pocket "$W"/usr/local/bin/pocket-update "$W"/usr/local/sbin/pocket-sdcard "$W"/usr/local/bin/phone-screen "$W"/usr/local/sbin/screen-button "$W"/usr/local/lib/phone-screen/{fbterm,font,pages,splash}.py "$W"/usr/local/sbin/{zram-swap,wifi-watch,charge-limit,pocket-wifi} "$W/etc/update-motd.d/00-pocket"
+chmod 755 "$W"/usr/local/bin/pocket "$W"/usr/local/bin/pocket-update "$W"/usr/local/sbin/pocket-sdcard "$W"/usr/local/bin/phone-screen "$W"/usr/local/sbin/screen-button "$W"/usr/local/lib/phone-screen/{fbterm,font,pages,splash,menu}.py "$W"/usr/local/sbin/{zram-swap,wifi-watch,charge-limit,pocket-wifi,pocket-hw,pocket-mixer} "$W/etc/update-motd.d/00-pocket"
 chmod -x "$W"/etc/update-motd.d/{00-header,10-help-text,50-motd-news,60-unminimize} 2>/dev/null || true
 ln -sf /usr/local/lib/pocket/os-release "$W/etc/os-release"
 # Wi-Fi credentials are never part of the image. On the phone, put them in
@@ -116,6 +116,9 @@ banaction_allports = iptables-allports[iptables=iptables-legacy]
 S
 # Wi-Fi driver firmware lives where the Samsung driver looks for it
 if [ -n "$WIFI" ]; then mkdir -p "$W/vendor/etc"; cp -r "$WIFI" "$W/vendor/etc/wifi"; fi
+# audio firmware and mixer_paths.xml from the phone's own vendor partition (scripts/super-extract.py):
+# with them the sound card registers and pocket-hw beep plays on the speaker
+if [ -n "$VENDOR" ]; then mkdir -p "$W/vendor/etc"; cp -r "$VENDOR/firmware" "$W/vendor/"; cp "$VENDOR/etc/mixer_paths.xml" "$W/vendor/etc/"; fi
 # grow the file system to the whole partition on first start
 cat > "$W/etc/systemd/system/pocket-grow.service" <<'S'
 [Unit]
@@ -197,7 +200,7 @@ WantedBy=sysinit.target
 S
 chroot "$W" systemctl enable pocket-hostkeys pocket-bootok pocket-bootonce boot-splash phone-screen screen-button
 chroot "$W" systemctl mask systemd-backlight@backlight:panel.service auditd.service hostapd.service
-chroot "$W" systemctl enable pocket-audit-off
+chroot "$W" systemctl enable pocket-audit-off pocket-hw
 rm -rf "$W/var/cache/apt/archives/"*.deb "$W/var/lib/apt/lists/"*
 rm -f "$OUT"; truncate -s ${SIZE}M "$OUT"
 mkfs.ext4 -q -L pocket-root -d "$W" "$OUT"

@@ -293,9 +293,11 @@ def hotspot():
         json.dump({"name": name, "password": password, "address": ADDRESS, "qr": qr}, f)
     os.replace(f"{RUN}/info.new", f"{RUN}/info")
     print(f"setup hotspot {name} is on; page http://{ADDRESS}", flush=True)
-    # the phone screen turns to the tab Network, where its name, password and code are
-    subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone", "select-window", "-t", "phone:Network"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # the phone screen turns to the tab Network, where its name, password and code are,
+    # unless someone is using the menu of the buttons
+    if not os.path.exists("/run/phone-menu/state.json"):
+        subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone", "select-window", "-t", "phone:Network"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())

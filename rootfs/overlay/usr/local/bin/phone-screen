@@ -11,7 +11,7 @@ phone-screen run COMMAND  run a command on the phone's screen
 phone-screen tab NAME     show a tab: Home, Apps, Monitor, Network, Logs or Help
 phone-screen light N      brightness, 0 (off) to 100
 phone-screen theme NAME   cognova (dark, default), sampan (light) or ubuntu
-Buttons of the phone: Power switches the light, Volume changes the tab.
+Buttons of the phone: Power switches the light, Volume changes the tab, Power held opens the menu.
 END
 }
 

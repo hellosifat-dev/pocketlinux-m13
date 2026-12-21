@@ -52,7 +52,11 @@ Tested on one phone on 2026-12-21, after a full reinstall.
 | microSD card, mounted at `/srv/sdcard` | ✅ ext4, FAT32, exFAT, NTFS (read only) |
 | Charging stops at 80 % to spare the battery | ✅ |
 | Screen: start animation, status terminal, buttons | ✅ |
-| Touch, sound, camera, mobile network, Bluetooth, GPU | ❌ not used or not working |
+| Menu on the phone's buttons: Wi-Fi with a password typed by the buttons, flashlight, sensor, light, restart | ✅ hold Power |
+| Motion sensor (accelerometer) and compass, through Samsung's sensor hub | ✅ tilt on the tab Monitor |
+| Speaker | ⏳ the sound card and the amp start and play `pocket-hw beep` (needs the phone's own audio firmware); not yet checked by ear |
+| Flashlight, vibration | ⏳ `pocket-hw torch on`, `pocket-hw vibrate`: the drivers take it; not yet seen or felt |
+| Touch, camera, microphone, mobile network, Bluetooth, GPU | ❌ not used or not working |
 | Running for weeks | ⏳ not tested yet |
 
 6 GB of memory (5.5 GB usable), 128 GB storage with about 100 GB free for apps.
@@ -78,6 +82,11 @@ power on ─▶ Samsung bootloader ─▶ boot partition: own 4.19 kernel + smal
   network in reach, `pocket-wifi` starts one (hostapd, dnsmasq) whose page lists the networks around;
   most phones open that page by themselves. The phone screen shows the hotspot's name, password and a
   QR code. Once the server is connected again, the hotspot turns off.
+- **Buttons:** Power held opens a menu on the screen: Volume moves, Power chooses. Wi-Fi works there
+  too: choose a network and type its password with the buttons, one key at a time.
+- **Sensors and speaker:** the sensor hub's firmware is inside the kernel and starts once told that
+  the file systems are ready, as Android would. The speaker needs Samsung's audio firmware and
+  mixer settings, copied from the phone's own vendor partition (never part of this repository).
 - **Samsung parts stay:** the bootloader refuses to start when the Android partitions are wiped, so
   they are kept (they never run). Only `boot` and `userdata` belong to Linux.
 
@@ -92,6 +101,7 @@ phone-screen tab Monitor      # show a tab on the phone
 phone-screen light 40         # screen brightness in percent, 0 switches it off
 pocket-wifi                   # saved Wi-Fi networks; pocket-wifi add NAME PASSWORD saves one
 pocket-wifi setup             # the setup hotspot by hand (name, password and QR code: tab Network)
+pocket-hw                     # flashlight, vibration, speaker, motion sensor (pocket-hw beep)
 cd /srv/apps/myapp && docker compose up -d
 ```
 

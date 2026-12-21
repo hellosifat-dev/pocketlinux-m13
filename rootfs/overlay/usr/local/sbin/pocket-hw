@@ -1,0 +1,170 @@
+#!/usr/bin/python3
+"""Parts of the phone that a server can use: flashlight, vibration motor, speaker, motion sensor, compass.
+
+  pocket-hw                      the state of each part
+  pocket-hw torch on|off         the flashlight on the back
+  pocket-hw vibrate [MS]         the vibration motor, 400 ms unless told otherwise
+  pocket-hw beep                 three short tones from the speaker
+  pocket-hw play FILE.wav        a sound from the speaker (48 kHz, 16 bit, stereo plays directly)
+  pocket-hw sensors on|off       the motion sensor (and with it the tilt on the tab Monitor)
+  pocket-hw sensors              one reading: tilt in g and compass field
+  pocket-hw boot                 (at start) wake the sensor hub, then restore the saved state
+
+The sensor hub runs its own firmware, which is built into the kernel; Android starts it by telling it
+that the file systems are ready, which is what "boot" does. The speaker needs the audio firmware and
+mixer_paths.xml from the phone's own vendor partition in /vendor (see docs/PROJECT_STATUS.md);
+"boot" sets its switches as Android does for music on the speaker.
+"""
+import math
+import os
+import struct
+import subprocess
+import sys
+import time
+import wave
+
+HUB = "/sys/class/sensors/ssp_sensor"
+ACCEL = "/sys/class/sensors/accelerometer_sensor/raw_data"
+COMPASS = "/sys/class/sensors/magnetic_sensor/adc"
+TORCH = "/sys/class/camera/flash/rear_flash"
+MOTOR = "/sys/class/timed_output/vibrator/enable"
+SAVED = "/var/lib/pocket/sensors"
+ACCEL_TYPE, PER_G = 1, 4096
+SPEAKER = "hw:0,100"    # calliope_0: the A-Box DSP mixes it and sends it on through RDMA3 to the speaker amp
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def write(path, value):
+    """The Samsung drivers often answer a good write with an odd length, so errors are judged by the state."""
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        os.write(fd, str(value).encode())
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def hub_running():
+    return read(f"{HUB}/mcu_name") != "" and os.path.exists("/sys/class/sensors/accelerometer_sensor")
+
+
+def sensors_on():
+    return bool(int(read(f"{HUB}/enable", "0") or 0) & (1 << ACCEL_TYPE))
+
+
+def set_sensors(on):
+    write(f"{HUB}/enable", ACCEL_TYPE * 10 + (1 if on else 0))
+    os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+    with open(SAVED, "w") as f:
+        f.write("on\n" if on else "off\n")
+
+
+def reading():
+    """(x, y, z) in g, the tilt from upright in degrees, and the compass field (x, y, z) in raw units."""
+    try:
+        x, y, z = (int(v) / PER_G for v in read(ACCEL, "0,0,0").split(",")[:3])
+    except ValueError:
+        x = y = z = 0.0
+    tilt = math.degrees(math.atan2(math.hypot(x, z), y)) if (x, y, z) != (0, 0, 0) else None
+    field = read(COMPASS).split(",")
+    compass = tuple(int(v) for v in field[1:4]) if field[:1] == ["OK"] else None
+    return (x, y, z), tilt, compass
+
+
+def speaker_ready():
+    return os.path.exists("/proc/asound/card0") and "aud3004x" in read("/proc/asound/card0/id").lower() + read("/proc/asound/cards").lower()
+
+
+def play(path):
+    if not speaker_ready():
+        print("The sound card is not there (firmware in /vendor/firmware?).", file=sys.stderr)
+        return 1
+    with wave.open(path) as w:
+        direct = (w.getframerate(), w.getsampwidth(), w.getnchannels()) == (48000, 2, 2)
+    if not direct:
+        print("Plays only 48 kHz, 16 bit, stereo WAV; convert with: ffmpeg -i IN -ar 48000 -ac 2 OUT.wav", file=sys.stderr)
+        return 1
+    return subprocess.run(["aplay", "-q", "-D", SPEAKER, path]).returncode
+
+
+def beep():
+    path = "/run/pocket-beep.wav"
+    rate, frames = 48000, bytearray()
+    for tone in (880, 0, 880, 0, 1320):
+        for i in range(int(rate * (0.15 if tone else 0.08))):
+            v = int(9000 * math.sin(2 * math.pi * tone * i / rate)) if tone else 0
+            frames += struct.pack("<hh", v, v)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+    return play(path)
+
+
+def torch_on():
+    return read(TORCH, "0") not in ("0", "")
+
+
+def status():
+    print("Sensor hub   " + ("running" if hub_running() else "not running (pocket-hw boot starts it)"))
+    print("Motion       " + ("on" if sensors_on() else "off"))
+    if sensors_on():
+        (x, y, z), tilt, _ = reading()
+        print(f"             {x:+.2f} {y:+.2f} {z:+.2f} g" + (f", {tilt:.0f}° from upright" if tilt is not None else ""))
+    print("Flashlight   " + ("on" if torch_on() else "off"))
+    print("Speaker      " + ("ready" if speaker_ready() else "no sound card"))
+
+
+def main(args):
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", sys.argv[0], *args])
+    if not args:
+        status()
+    elif args[0] == "torch" and len(args) == 2 and args[1] in ("on", "off"):
+        write(TORCH, 1 if args[1] == "on" else 0)
+    elif args[0] == "vibrate" and len(args) <= 2:
+        write(MOTOR, int(args[1]) if len(args) == 2 and args[1].isdigit() else 400)
+    elif args == ["beep"]:
+        return beep()
+    elif args[0] == "play" and len(args) == 2:
+        return play(args[1])
+    elif args[0] == "sensors" and len(args) == 1:
+        if not sensors_on():
+            print("The motion sensor is off: pocket-hw sensors on")
+            return 1
+        (x, y, z), tilt, compass = reading()
+        print(f"motion  {x:+.2f} {y:+.2f} {z:+.2f} g" + (f", {tilt:.0f}° from upright" if tilt is not None else ""))
+        if compass:
+            print(f"compass {compass[0]} {compass[1]} {compass[2]}")
+    elif args[0] == "sensors" and args[1:] in (["on"], ["off"]):
+        set_sensors(args[1] == "on")
+        time.sleep(0.5)
+        status()
+    elif args == ["boot"]:
+        if not hub_running():
+            write(f"{HUB}/fs_ready", 1)
+        for _ in range(20):
+            if hub_running():
+                break
+            time.sleep(0.5)
+        if read(SAVED) == "on":
+            set_sensors(True)
+        if speaker_ready() and os.path.exists("/vendor/etc/mixer_paths.xml"):
+            subprocess.run(["/usr/local/sbin/pocket-mixer", "media-speaker"], stdout=subprocess.DEVNULL)
+    else:
+        print(__doc__.strip())
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
