@@ -1,0 +1,21 @@
+[Unit]
+Description=Terminal on the phone's screen
+After=multi-user.target boot-splash.service
+ConditionPathExists=/dev/fb0
+
+[Service]
+RuntimeDirectory=phone-screen
+WorkingDirectory=/home/sifat
+# glyphs and pictures for the screen, made from the fonts at every start
+ExecStartPre=/usr/local/lib/phone-screen/font.py /run/phone-screen
+# the start animation ends a few seconds after the server is up
+ExecStartPre=-/bin/sh -c 'sleep 4; systemctl stop boot-splash.service'
+# the light as last set with phone-screen light (half by default)
+ExecStartPre=/bin/sh -c 'echo $$(( $$(cat /sys/class/backlight/panel/max_brightness) * $$(cat /var/lib/pocket/screen-light 2>/dev/null || echo 50) / 100 )) > /sys/class/backlight/panel/brightness'
+ExecStart=/usr/local/lib/phone-screen/fbterm.py /run/phone-screen runuser -u sifat -- env HOME=/home/sifat /usr/local/bin/phone-screen --show
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+#!/usr/bin/python3
+"""Buttons of the phone: Power switches the light of the screen, Volume changes the tab."""
+import glob
+import select
+import struct
+import subprocess
+
+EVENT = struct.Struct("llHHi")
+EV_KEY, DOWN, UP, POWER = 1, 114, 115, 116
+LIGHT = "/sys/class/backlight/panel/brightness"
+MAX = "/sys/class/backlight/panel/max_brightness"
+SAVED = "/var/lib/pocket/screen-light"       # percent, written by phone-screen light
+
+
+def read(path, default):
+    try:
+        with open(path) as f:
+            return f.read().strip() or default
+    except OSError:
+        return default
+
+
+def light(on):
+    level = int(read(MAX, "306")) * int(read(SAVED, "50")) // 100 if on else 0
+    with open(LIGHT, "w") as f:
+        f.write(str(level))
+
+
+def is_on():
+    return read(LIGHT, "0") != "0"
+
+
+paths = [p for p in glob.glob("/dev/input/by-path/*-event") if any(x in p for x in ("power-keys", "gpio_keys"))]
+buttons = [open(p, "rb", buffering=0) for p in paths]
+while True:
+    for button in select.select(buttons, [], [])[0]:
+        _, _, kind, code, value = EVENT.unpack(button.read(EVENT.size))
+        if (kind, value) != (EV_KEY, 1):
+            continue
+        if code == POWER:
+            light(not is_on())
+        elif code in (UP, DOWN):
+            if is_on():
+                subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone",
+                                "next-window" if code == UP else "previous-window", "-t", "phone"], check=False)
+            light(True)

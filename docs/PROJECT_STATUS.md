@@ -17,6 +17,7 @@
 | Wi-Fi | ✅ Samsung SCSC driver from the stock kernel, wpa_supplicant@wlan0, DHCP |
 | Firewall | ✅ Legacy iptables (`pocket-firewall`), fail2ban for sshd |
 | Server extras | ✅ Same as the Poco M3 server: `pocket` greeting, zram swap, Wi-Fi watchdog, 80 % charge limit, mDNS, unattended upgrades |
+| Phone screen | ✅ CogNova start animation, then a terminal with status tabs (ported from the Poco M3); Power = light, Volume = tab |
 | Boot logos | ✅ Samsung pictures in `up_param` replaced by Pocket Linux ones (`scripts/make-boot-logos.py`) |
 | Own kernel build | ✅ `scripts/build-kernel-docker.sh` (clang 18, `-mstrict-align`): boots, USB, Wi-Fi |
 | Docker | ✅ docker.io with legacy iptables on the own kernel; containers, bridge networking and published ports work |
@@ -54,6 +55,12 @@
   recovery DTBO and leaves the reboot reason on "recovery".
 - **fail2ban from the noble release fails** (`No module named 'asynchat'`); `apt full-upgrade` fixes it.
 - **`up_param` (logos) is a plain tar of JPEGs** and can be written from Linux (`/dev/mmcblk0p13`).
+- **The screen needs an unblank and a pan.** The DECON driver draws nothing from `/dev/fb0` until
+  `FBIOBLANK` unblanks it, and sends a picture to the panel only on `FBIOPAN_DISPLAY`; mmap writes
+  alone never show. Pixels are RGBA in memory. There is no Linux console (no `CONFIG_VT`), so
+  `phone-screen/fbterm.py` runs the tmux status screen in a pseudo-terminal (pyte) and draws it.
+  `systemd-backlight` is masked; it fought over the brightness.
+- **Flashing BL puts Samsung's logos back** (`up_param`); write the Pocket ones again afterwards.
 - **Keep the Android partitions.** Wiping `prism`, `optics`, `cache`, `recovery` and `super` (to reuse
   the space) made the bootloader drop into Download Mode about 7 s after every power-on, before the
   kernel started. The bootloader was still unlocked. Restoring `recovery` or `up_param` alone did not

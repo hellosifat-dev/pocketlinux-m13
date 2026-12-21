@@ -1,0 +1,11 @@
+[Unit]
+Description=Buttons of the phone control its screen
+ConditionPathExistsGlob=/dev/input/by-path/*power-keys-event
+
+[Service]
+ExecStart=/usr/local/sbin/screen-button
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
