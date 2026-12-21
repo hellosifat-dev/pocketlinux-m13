@@ -99,6 +99,15 @@ ExecStart=/bin/sh -c 'resize2fs /dev/mmcblk0p38 && touch /var/lib/pocket-grown'
 [Install]
 WantedBy=multi-user.target
 S
+# headless server: systemd-logind would power off on a short press of the phone's Power key
+mkdir -p "$W/etc/systemd/logind.conf.d"
+cat > "$W/etc/systemd/logind.conf.d/90-pocket.conf" <<'S'
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore
+HandleSuspendKey=ignore
+HandleLidSwitch=ignore
+S
 cat > "$W/etc/ssh/sshd_config.d/10-pocket.conf" <<'S'
 PasswordAuthentication no
 PermitRootLogin no
