@@ -6,7 +6,7 @@ set -e
 OUT=$1; SIZE=$2; KEY=$3; WIFI=$4
 W=${WORKDIR:-/root/m13-build/rootfs-work}
 rm -rf "$W"; mkdir -p "$W"
-debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,docker.io,docker-compose-v2,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono \
+debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,docker.io,docker-compose-v2,auditd,git,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono \
   noble "$W" http://ports.ubuntu.com/ubuntu-ports
 echo server-m13 > "$W/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 server-m13\n' > "$W/etc/hosts"
@@ -190,7 +190,8 @@ ExecStart=/bin/sh -c "dd if=/var/lib/pocket/boot-once.img of=/dev/mmcblk0p18 bs=
 WantedBy=sysinit.target
 S
 chroot "$W" systemctl enable pocket-hostkeys pocket-bootok pocket-bootonce boot-splash phone-screen screen-button
-chroot "$W" systemctl mask systemd-backlight@backlight:panel.service
+chroot "$W" systemctl mask systemd-backlight@backlight:panel.service auditd.service
+chroot "$W" systemctl enable pocket-audit-off
 rm -rf "$W/var/cache/apt/archives/"*.deb "$W/var/lib/apt/lists/"*
 rm -f "$OUT"; truncate -s ${SIZE}M "$OUT"
 mkfs.ext4 -q -L pocket-root -d "$W" "$OUT"

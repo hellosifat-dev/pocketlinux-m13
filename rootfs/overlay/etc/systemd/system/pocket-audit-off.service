@@ -1,0 +1,14 @@
+[Unit]
+Description=Switch kernel auditing off (nothing reads it; the Samsung kernel floods the log otherwise)
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/sbin/auditctl
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/auditctl -e 0
+
+[Install]
+WantedBy=sysinit.target

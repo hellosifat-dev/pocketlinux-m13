@@ -16,7 +16,7 @@ import tarfile
 
 from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootfs", "overlay", "usr", "local", "lib", "pocket"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootfs", "overlay", "usr", "local", "lib", "phone-screen"))
 from brand import HULL, MAKER, NAME, SAIL, logo  # noqa: E402
 
 GROUND, WHITE, RUST, DIM = (20, 20, 20), (246, 244, 238), (195, 68, 36), (120, 116, 108)

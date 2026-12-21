@@ -1,15 +1,47 @@
-#!/bin/sh
-# Updates everything on the server at once: Ubuntu packages, then the images of running containers.
-# Security updates also install by themselves every day (unattended-upgrades).
+#!/bin/bash
+# Updates everything on the server at once.
+#   pocket-update          Ubuntu packages, then the Docker apps in /srv/apps
+#   pocket-update --self   also the Pocket Linux programs (screen, helpers) from GitHub
+# Security updates also install by themselves every day (unattended-upgrades). The kernel and the
+# Samsung firmware are never updated here: see docs/PROJECT_STATUS.md, "Testing a kernel safely".
 set -e
+REPO=https://github.com/hellosifat-dev/pocketlinux-m13.git
+SRC=/var/lib/pocket/src
+
 echo "== Ubuntu packages"
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
 sudo apt-get -y autoremove --purge
-if command -v docker >/dev/null && [ -n "$(docker ps -q 2>/dev/null)" ]; then
-  echo "== Container images"
-  docker ps --format '{{.Image}}' | sort -u | xargs -r -n1 docker pull -q
-  echo "(restart a container to use its new image)"
+
+if command -v docker >/dev/null; then
+  for app in /srv/apps/*/; do
+    [ -e "$app/compose.yaml" ] || [ -e "$app/docker-compose.yml" ] || [ -e "$app/compose.yml" ] || continue
+    echo "== App $(basename "$app")"
+    (cd "$app" && docker compose pull -q && docker compose up -d --remove-orphans)
+  done
+  others=$(docker ps --format '{{.Image}} {{.Label "com.docker.compose.project"}}' 2>/dev/null | awk '$2 == "" {print $1}' | sort -u)
+  if [ -n "$others" ]; then
+    echo "== Images of containers started by hand"
+    echo "$others" | xargs -r -n1 docker pull -q
+    echo "(restart those containers to use the new images)"
+  fi
+  docker image prune -f >/dev/null
 fi
+
+if [ "$1" = "--self" ]; then
+  echo "== Pocket Linux programs"
+  if [ -d "$SRC/.git" ]; then sudo git -C "$SRC" pull -q --ff-only; else sudo git clone -q --depth 1 "$REPO" "$SRC"; fi
+  O="$SRC/rootfs/overlay"
+  # only programs and service files; settings in /etc stay as they are
+  cd "$O" && find usr/local etc/systemd/system -type f | while read -r f; do
+    if ! cmp -s "$f" "/$f"; then
+      mode=644; [ -x "$f" ] && mode=755
+      sudo install -D -m $mode "$f" "/$f"; echo "updated /$f"
+    fi
+  done
+  sudo systemctl daemon-reload
+  sudo systemctl restart phone-screen screen-button 2>/dev/null || true
+fi
+
 if [ -f /var/run/reboot-required ]; then echo "== A restart finishes this update: sudo reboot"; fi
 echo "== Done"

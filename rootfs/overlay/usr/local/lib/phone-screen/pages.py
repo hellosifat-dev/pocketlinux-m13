@@ -331,13 +331,18 @@ def messages(room, short=False):
     out = []
     routine = re.compile(r"pam_unix|Received disconnect|Disconnected from|TTY=|PWD=|Deactivated successfully"
                          r"|Check the Wi-Fi connection|Activating via systemd|Successfully activated"
-                         r"|chan info: invalid frequency")
+                         r"|chan info: invalid frequency"
+                         # routine of the Samsung drivers, logged as warnings or worse
+                         r"|APM IPC|sec_bat_thermal_check|Invalid Temp Check Type|failed to report .online|sense_on|scsc_wlbtd|mfc_|MFC\]|callbacks suppressed|brt_tbl|already ON state")
     # only this start (-b): searching the files of all starts takes seconds
     source = [x for name in NEWS for x in ("-t", name)] if short else []
-    for line in reversed(run("journalctl", "-b", "-n", "60" if short else "150", *source, "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY").splitlines()):
+    for line in reversed(run("journalctl", "-b", "-n", "60" if short else "600", *source, "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY").splitlines()):
         entry = json.loads(line)
         message, level_now = entry.get("MESSAGE") or "", int(entry.get("PRIORITY", 6))
         if not isinstance(message, str) or routine.search(message):
+            continue
+        # the Samsung drivers report their routine at length; keep only their warnings and errors
+        if entry.get("SYSLOG_IDENTIFIER") == "kernel" and level_now > 4:
             continue
         message = re.sub(r'^time="\S+" level=\w+ msg="((?:[^"\\]|\\.)*)".*', r"\1", message)
         message = re.sub(r"^Accepted publickey for (\S+) from (\S+) port.*", r"\1 logged in from \2", message)
