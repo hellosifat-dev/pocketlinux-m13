@@ -1,0 +1,9 @@
+[Unit]
+Description=Compressed swap in memory
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/zram-swap
+ExecStop=/sbin/swapoff /dev/zram0
+[Install]
+WantedBy=multi-user.target

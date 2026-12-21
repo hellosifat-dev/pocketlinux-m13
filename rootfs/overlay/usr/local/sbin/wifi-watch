@@ -1,0 +1,19 @@
+#!/bin/bash
+# Restarts the Wi-Fi connection when the router has not answered for 3 checks in a row.
+# Asks for the router's hardware address, because some routers do not answer ping.
+N=/run/wifi-watch.failed
+gw=$(ip route show default dev wlan0 2>/dev/null | awk '{print $3; exit}')
+if [ -n "$gw" ]; then
+    for i in 1 2 3; do
+        ip neigh del "$gw" dev wlan0 2>/dev/null
+        (echo > "/dev/udp/$gw/9") 2>/dev/null
+        sleep 1
+        ip neigh show "$gw" dev wlan0 | grep -q lladdr && { rm -f $N; exit 0; }
+    done
+fi
+n=$(($(cat $N 2>/dev/null || echo 0) + 1)); echo $n > $N
+echo "router does not answer, check $n"
+[ $((n % 3)) = 0 ] || exit 0
+echo "restarting the Wi-Fi connection"
+systemctl restart wpa_supplicant@wlan0
+sleep 5; networkctl reconfigure wlan0

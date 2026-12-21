@@ -6,10 +6,10 @@ set -e
 OUT=$1; SIZE=$2; KEY=$3; WIFI=$4
 W=${WORKDIR:-/root/m13-build/rootfs-work}
 rm -rf "$W"; mkdir -p "$W"
-debootstrap --arch=arm64 --variant=minbase --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils \
+debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils \
   noble "$W" http://ports.ubuntu.com/ubuntu-ports
-echo m13-server > "$W/etc/hostname"
-printf '127.0.0.1 localhost\n127.0.1.1 m13-server\n' > "$W/etc/hosts"
+echo server-m13 > "$W/etc/hostname"
+printf '127.0.0.1 localhost\n127.0.1.1 server-m13\n' > "$W/etc/hosts"
 # No root line: the initramfs mounts userdata, and the stock kernel lacks CONFIG_FHANDLE, so a
 # device unit for it could make systemd wait.
 printf '# root (/dev/mmcblk0p38) is mounted by the PocketLinux initramfs\n' > "$W/etc/fstab"
@@ -24,14 +24,17 @@ Suites: noble noble-updates noble-security
 Components: main universe
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 S
-# network: USB cable (static, serves DHCP to the PC) and Wi-Fi when it exists
+# network: USB cable (static, serves DHCP to the PC) and Wi-Fi when it exists.
+# 172.16.43.x, so it does not clash with the Poco M3 server (172.16.42.x) on the same computer.
+# A fixed Wi-Fi address belongs in a phone-only file, e.g. /etc/systemd/network/19-wlan-home.network.
 mkdir -p "$W/etc/systemd/network"
 cat > "$W/etc/systemd/network/10-usb0.network" <<'S'
 [Match]
 Name=usb0 rndis0
 [Network]
-Address=172.16.42.1/24
+Address=172.16.43.1/24
 DHCPServer=yes
+MulticastDNS=yes
 [DHCPServer]
 PoolOffset=2
 PoolSize=1
@@ -42,7 +45,17 @@ cat > "$W/etc/systemd/network/20-wlan.network" <<'S'
 Name=wlan0
 [Network]
 DHCP=yes
+MulticastDNS=yes
+[DHCPv4]
+ClientIdentifier=mac
+SendRelease=no
 S
+# files shared with the Poco M3 server: name, greeting, zram swap, Wi-Fi watch, charge limit
+(cd "$(dirname "$0")/overlay" && find . -type f) | while read -r f; do
+  install -D -m644 "$(dirname "$0")/overlay/$f" "$W/$f"; done
+chmod 755 "$W"/usr/local/bin/pocket "$W"/usr/local/sbin/{zram-swap,wifi-watch,charge-limit} "$W/etc/update-motd.d/00-pocket"
+chmod -x "$W"/etc/update-motd.d/{00-header,10-help-text,50-motd-news,60-unminimize} 2>/dev/null || true
+ln -sf /usr/local/lib/pocket/os-release "$W/etc/os-release"
 # Wi-Fi credentials are never part of the image. On the phone, put them in
 # /etc/wpa_supplicant/wpa_supplicant-wlan0.conf (wpa_passphrase output, add scan_ssid=1 for a hidden
 # network, chmod 600); wpa_supplicant@wlan0 picks it up.
@@ -118,7 +131,7 @@ locale-gen en_US.UTF-8 >/dev/null; update-locale LANG=en_US.UTF-8
 ln -sf /usr/share/zoneinfo/Asia/Dhaka /etc/localtime
 useradd -m -s /bin/bash -G sudo,adm,dialout sifat
 echo 'sifat ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sifat; chmod 440 /etc/sudoers.d/90-sifat
-systemctl enable systemd-networkd systemd-resolved ssh pocket-grow chrony pocket-firewall fail2ban wpa_supplicant@wlan0
+systemctl enable systemd-networkd systemd-resolved ssh pocket-grow chrony pocket-firewall fail2ban wpa_supplicant@wlan0 zram-swap wifi-watch.timer charge-limit
 systemctl disable wpa_supplicant.service nftables.service 2>/dev/null || true
 systemctl mask systemd-networkd-wait-online.service getty@tty1.service
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf

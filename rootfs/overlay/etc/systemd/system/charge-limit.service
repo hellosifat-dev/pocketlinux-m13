@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep the battery away from a constant full charge
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/charge-limit 80
+ExecStop=/usr/local/sbin/charge-limit 0
+[Install]
+WantedBy=multi-user.target

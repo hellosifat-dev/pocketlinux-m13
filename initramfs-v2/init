@@ -36,9 +36,9 @@ echo "pocket-init: udc=$U" > /dev/kmsg
 for i in $(seq 20); do N=$(cat $G/functions/rndis.usb0/ifname 2>/dev/null); [ -n "$N" ] && [ -d /sys/class/net/$N ] && break; sleep 0.5; done
 [ -d /sys/class/net/$N ] || N=$(ls /sys/class/net | grep -v -E "^(lo|dummy|sit|ip6|tunl|bond)" | head -1)
 echo "pocket-init: net=$N" > /dev/kmsg
-ip link set lo up; ip addr add 172.16.42.1/24 dev $N; ip link set $N up
+ip link set lo up; ip addr add 172.16.43.1/24 dev $N; ip link set $N up
 mkdir -p /var/run /var/lib/misc
-printf "start 172.16.42.2\nend 172.16.42.2\ninterface $N\noption subnet 255.255.255.0\noption lease 86400\n" > /run/udhcpd.conf
+printf "start 172.16.43.2\nend 172.16.43.2\ninterface $N\noption subnet 255.255.255.0\noption lease 86400\n" > /run/udhcpd.conf
 touch /var/lib/misc/udhcpd.leases; udhcpd /run/udhcpd.conf &
 
 # --- SSH ----------------------------------------------------------------------------------------
@@ -47,7 +47,7 @@ mkdir -p /etc/dropbear /root/.ssh; chmod 700 /root/.ssh
 dropbear -R -p 22 2>/run/dropbear.log &
 sleep 1; pgrep dropbear >/dev/null || echo "pocket-init: dropbear failed: $(tail -c 300 /run/dropbear.log)" > /dev/kmsg
 # fallback for debugging: root shell on telnet, reachable only through the USB cable address
-telnetd -b 172.16.42.1:23 -l /bin/sh
+telnetd -b 172.16.43.1:23 -l /bin/sh
 
 # --- root filesystem on userdata -------------------------------------------------------------------
 R=/dev/mmcblk0p38

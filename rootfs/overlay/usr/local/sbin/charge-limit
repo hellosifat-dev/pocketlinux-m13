@@ -1,0 +1,6 @@
+#!/bin/sh
+# Samsung's own "protect battery": the charger stops at this level and starts again a little below.
+# The phone runs from USB meanwhile. 0 or 100 turns the limit off.
+LIMIT=${1:-80}
+echo "$LIMIT" > /sys/class/power_supply/battery/batt_full_capacity
+echo "charge limit $(cat /sys/class/power_supply/battery/batt_full_capacity)%"

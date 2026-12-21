@@ -1,0 +1,5 @@
+[Unit]
+Description=Check the Wi-Fi connection
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wifi-watch

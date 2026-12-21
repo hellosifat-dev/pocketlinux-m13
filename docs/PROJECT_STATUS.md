@@ -11,18 +11,20 @@
 |---|---|
 | Device backups | ✅ All partitions except super/userdata, SHA-256 verified (kept privately, never in this repo) |
 | Boot image | ✅ Stock Samsung kernel + PocketLinux initramfs (`initramfs-v2/`), built with `scripts/make-bootimg.py` |
-| Rescue system | ✅ USB RNDIS 172.16.42.1, dropbear SSH (key only) + telnet on the cable |
+| Rescue system | ✅ USB RNDIS 172.16.43.1, dropbear SSH (key only) + telnet on the cable |
 | Root filesystem | ✅ Ubuntu 24.04 arm64 on userdata (`/dev/mmcblk0p38`), built with `rootfs/build-rootfs.sh` |
 | SSH | ✅ OpenSSH, key only, no root login; USB cable and Wi-Fi |
 | Wi-Fi | ✅ Samsung SCSC driver from the stock kernel, wpa_supplicant@wlan0, DHCP |
 | Firewall | ✅ Legacy iptables (`pocket-firewall`), fail2ban for sshd |
-| Own kernel build | ⚠️ Boots (clang 18, `-mstrict-align`), but the USB gadget never comes up |
+| Server extras | ✅ Same as the Poco M3 server: `pocket` greeting, zram swap, Wi-Fi watchdog, 80 % charge limit, mDNS, unattended upgrades |
+| Boot logos | ✅ Samsung pictures in `up_param` replaced by Pocket Linux ones (`scripts/make-boot-logos.py`) |
+| Own kernel build | ⚠️ Boots (clang 18, `-mstrict-align`), but the USB gadget never comes up; Docker needs it |
 
 ## Phase 4 — how the phone boots now
 
 1. The bootloader shows the orange "unlocked" warning and waits for a **Power key press** on every boot.
    This cannot be skipped in software, so keep the phone on a charger.
-2. The initramfs sets up the RNDIS gadget (PC gets 172.16.42.2 by DHCP), starts dropbear and telnet,
+2. The initramfs sets up the RNDIS gadget (PC gets 172.16.43.2 by DHCP), starts dropbear and telnet,
    then mounts userdata.
 3. Escape hatches before `switch_root`: `touch /run/stay` within 10 s keeps the rescue system; after
    2 boots that never reached `pocket-bootok.service` it also stays in rescue. A new boot image can be
@@ -41,6 +43,16 @@
 - **The gadget interface is `rndis0`**, not `usb0`.
 - **Heimdall over usbipd:** a failed upload hangs the bootloader; it needs a full restart
   (Volume Down + Power) into Download Mode before the next try.
+- **The bootloader can lock itself again.** Once every boot ended in Download Mode and every custom
+  flash answered `FAIL`; Android later showed `ro.boot.flash.locked=1`. Recovery: download the
+  official firmware (e.g. with [samloader-rs](https://github.com/topjohnwu/samloader-rs), which needs
+  no IMEI), flash BL/AP/CP/CSC, boot Android once, then unlock again with the buttons (Volume Up +
+  Volume Down while plugging in the cable, long press Volume Up). `flash.locked=0` and an orange
+  verified-boot state mean it is unlocked.
+- **Never test an image built from the boot template in the recovery partition.** It lacks the
+  recovery DTBO and leaves the reboot reason on "recovery".
+- **fail2ban from the noble release fails** (`No module named 'asynchat'`); `apt full-upgrade` fixes it.
+- **`up_param` (logos) is a plain tar of JPEGs** and can be written from Linux (`/dev/mmcblk0p13`).
 
 ---
 
@@ -148,24 +160,9 @@ All backups captured via `adb shell 'cmd' > file` on Windows were CRLF-corrupted
 
 ---
 
-## Current Blockers
+## Open Items
 
-1. **EFS not backed up** — IMEI/RF calibration. Must be backed up before ANY device modification.
-2. **Super partition not backed up** — 6 GB dynamic partition. Requires SD card or remote storage.
-3. **Device-side hash verification pending** — Need approval for `su` read operations.
-4. **Dropbear not built** — No SSH channel for first boot (serial console only).
-5. **pmos config patches not in built kernel** — Need IPC_NS, DEVTMPFS_MOUNT, SQUASHFS.
-6. **Boot image not assembled** — mkbootimg command prepared, needs approval before execution.
-7. **Android Clang r383902b not installed** — Mali GPU disabled in validation build.
-
----
-
-## Next Actions (In Priority Order)
-
-1. ⬜ Approve device-side hash verification (`su sha256sum` on partitions)
-2. ⬜ Back up EFS (mmcblk0p1) — requires explicit approval
-3. ⬜ Approve remaining critical partition backups
-4. ⬜ Apply pmos config patches and rebuild kernel
-5. ⬜ Build Dropbear SSH for ARM64 (musl-static approach)
-6. ⬜ Approve boot image assembly proposal
-7. ⬜ Approve first experimental boot flash
+1. ⬜ Own kernel with namespaces, POSIX message queues and bridge support, so Docker containers run.
+   The stock kernel cannot run them. Test only with someone next to the phone: a kernel that does not
+   boot needs Download Mode, which takes the buttons.
+2. ⬜ Find why the USB gadget does not come up with a self-built kernel (compiler or config).

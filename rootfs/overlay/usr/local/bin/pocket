@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Shows the logo and the state of the server in any terminal (colours of CogNova: warm white and rust)."""
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/local/lib/pocket")
+from brand import HULL, NAME, SAIL, logo
+
+COLORS = {HULL: (246, 244, 238), SAIL: (204, 72, 40)}
+RUST = "38;2;204;72;40"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def lines(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=5).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def value(path, name):
+    found = re.search(rf'^{name}="?([^"\n]*)', read(path), re.M)
+    return found[1] if found else "unknown"
+
+
+def picture(width, height):
+    """The logo in half blocks: two points per character."""
+    for y in range(height):
+        row = ""
+        for x in range(width):
+            up, down = (logo((x + 0.5) * 100 / width, (y * 2 + i + 0.5) * 50 / height) for i in (0, 1))
+            if up and down and up != down:
+                row += f"\033[38;2;{';'.join(map(str, COLORS[up]))};48;2;{';'.join(map(str, COLORS[down]))}m▀\033[0m"
+            elif up or down:
+                row += f"\033[38;2;{';'.join(map(str, COLORS[up or down]))}m{'█' if up and down else '▀' if up else '▄'}\033[0m"
+            else:
+                row += " "
+        yield row
+
+
+def facts():
+    seconds = int(float(read("/proc/uptime").split()[0]))
+    memory = {k: int(v.split()[0]) / 1048576 for k, v in (x.split(":") for x in read("/proc/meminfo").splitlines())}
+    disk = shutil.disk_usage("/")
+    address = re.search(r"inet (\S+?)/", "\n".join(lines("ip", "-4", "addr", "show", "wlan0")))
+    failed = len(lines("systemctl", "--failed", "--no-legend", "--plain"))
+    yield "System", value("/etc/os-release", "PRETTY_NAME")
+    yield "Based on", value("/usr/lib/os-release", "PRETTY_NAME")
+    yield "Kernel", platform.release()
+    yield "Running", f"{seconds // 86400}d {seconds % 86400 // 3600}h {seconds % 3600 // 60}m"
+    yield "Address", f"{address[1] if address else 'none'}, {platform.node()}.local"
+    yield "Memory", f"{memory['MemTotal'] - memory['MemAvailable']:.1f} of {memory['MemTotal']:.1f} GB"
+    yield "Disk", f"{disk.free / 1e9:.0f} GB free"
+    yield "Apps", f"{len(lines('docker', 'ps', '-q'))} running"
+    yield "Health", "\033[32mall services run\033[0m" if not failed else f"\033[31m{failed} failed: systemctl --failed\033[0m"
+
+
+side = [f"\033[1m{NAME[0]} \033[{RUST}m{NAME[1]}\033[0m"] + [f"\033[{RUST}m{k:<10}\033[0m{v}" for k, v in facts()]
+print()
+for left, right in zip(picture(20, 10), side):
+    print(f"  {left}   {right}")
+print("\n  \033[90mpocket shows this again\033[0m\n")
