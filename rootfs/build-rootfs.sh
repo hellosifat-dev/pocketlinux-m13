@@ -1,0 +1,147 @@
+#!/bin/bash
+# Usage: build-rootfs.sh OUT.img SIZE_MB PUBKEY [VENDOR_WIFI_DIR]
+# Builds an Ubuntu 24.04 arm64 root filesystem (ext4 image). Run as root on an x86 host with
+# debootstrap and qemu-user-static. Nothing personal is stored in this script.
+set -e
+OUT=$1; SIZE=$2; KEY=$3; WIFI=$4
+W=${WORKDIR:-/root/m13-build/rootfs-work}
+rm -rf "$W"; mkdir -p "$W"
+debootstrap --arch=arm64 --variant=minbase --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils \
+  noble "$W" http://ports.ubuntu.com/ubuntu-ports
+echo m13-server > "$W/etc/hostname"
+printf '127.0.0.1 localhost\n127.0.1.1 m13-server\n' > "$W/etc/hosts"
+# No root line: the initramfs mounts userdata, and the stock kernel lacks CONFIG_FHANDLE, so a
+# device unit for it could make systemd wait.
+printf '# root (/dev/mmcblk0p38) is mounted by the PocketLinux initramfs\n' > "$W/etc/fstab"
+# Samsung TEEGRIS threads block forever without Android; never panic on hung tasks.
+mkdir -p "$W/etc/sysctl.d"
+printf 'kernel.hung_task_panic = 0\nkernel.hung_task_timeout_secs = 0\n' > "$W/etc/sysctl.d/90-pocket-hungtask.conf"
+echo '# sources live in /etc/apt/sources.list.d/ubuntu.sources' > "$W/etc/apt/sources.list"
+cat > "$W/etc/apt/sources.list.d/ubuntu.sources" <<'S'
+Types: deb
+URIs: http://ports.ubuntu.com/ubuntu-ports
+Suites: noble noble-updates noble-security
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+S
+# network: USB cable (static, serves DHCP to the PC) and Wi-Fi when it exists
+mkdir -p "$W/etc/systemd/network"
+cat > "$W/etc/systemd/network/10-usb0.network" <<'S'
+[Match]
+Name=usb0 rndis0
+[Network]
+Address=172.16.42.1/24
+DHCPServer=yes
+[DHCPServer]
+PoolOffset=2
+PoolSize=1
+EmitDNS=no
+S
+cat > "$W/etc/systemd/network/20-wlan.network" <<'S'
+[Match]
+Name=wlan0
+[Network]
+DHCP=yes
+S
+# Wi-Fi credentials are never part of the image. On the phone, put them in
+# /etc/wpa_supplicant/wpa_supplicant-wlan0.conf (wpa_passphrase output, add scan_ssid=1 for a hidden
+# network, chmod 600); wpa_supplicant@wlan0 picks it up.
+# Firewall: the stock Samsung kernel has no nf_tables, so use legacy iptables.
+mkdir -p "$W/usr/local/sbin"
+cat > "$W/usr/local/sbin/pocket-firewall" <<'S'
+#!/bin/sh
+# SSH on the USB cable and Wi-Fi, DHCP for the PC on the cable, ping; everything else in is dropped.
+set -e
+for T in iptables-legacy ip6tables-legacy; do
+  $T -F INPUT; $T -P INPUT ACCEPT
+  $T -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  $T -A INPUT -i lo -j ACCEPT
+  $T -A INPUT -p tcp --dport 22 -j ACCEPT
+done
+iptables-legacy -A INPUT -p icmp -j ACCEPT
+iptables-legacy -A INPUT -i rndis0 -p udp --dport 67 -j ACCEPT
+iptables-legacy -A INPUT -p udp --sport 67 --dport 68 -j ACCEPT
+ip6tables-legacy -A INPUT -p ipv6-icmp -j ACCEPT
+ip6tables-legacy -A INPUT -p udp --sport 547 --dport 546 -j ACCEPT
+iptables-legacy -P INPUT DROP; ip6tables-legacy -P INPUT DROP
+iptables-legacy -P FORWARD DROP; ip6tables-legacy -P FORWARD DROP
+S
+chmod 755 "$W/usr/local/sbin/pocket-firewall"
+cat > "$W/etc/systemd/system/pocket-firewall.service" <<'S'
+[Unit]
+Description=PocketLinux firewall (legacy iptables)
+Before=network-pre.target ssh.service
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pocket-firewall
+[Install]
+WantedBy=multi-user.target
+S
+mkdir -p "$W/etc/fail2ban/jail.d"
+cat > "$W/etc/fail2ban/jail.d/zz-pocket.local" <<'S'
+[DEFAULT]
+# the stock Samsung kernel has no nf_tables
+banaction = iptables-multiport[iptables=iptables-legacy]
+banaction_allports = iptables-allports[iptables=iptables-legacy]
+S
+# Wi-Fi driver firmware lives where the Samsung driver looks for it
+if [ -n "$WIFI" ]; then mkdir -p "$W/vendor/etc"; cp -r "$WIFI" "$W/vendor/etc/wifi"; fi
+# grow the file system to the whole partition on first start
+cat > "$W/etc/systemd/system/pocket-grow.service" <<'S'
+[Unit]
+Description=Grow root file system to the partition
+ConditionPathExists=!/var/lib/pocket-grown
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'resize2fs /dev/mmcblk0p38 && touch /var/lib/pocket-grown'
+[Install]
+WantedBy=multi-user.target
+S
+cat > "$W/etc/ssh/sshd_config.d/10-pocket.conf" <<'S'
+PasswordAuthentication no
+PermitRootLogin no
+S
+chroot "$W" /bin/bash -e <<'C'
+export DEBIAN_FRONTEND=noninteractive
+locale-gen en_US.UTF-8 >/dev/null; update-locale LANG=en_US.UTF-8
+ln -sf /usr/share/zoneinfo/Asia/Dhaka /etc/localtime
+useradd -m -s /bin/bash -G sudo,adm,dialout sifat
+echo 'sifat ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sifat; chmod 440 /etc/sudoers.d/90-sifat
+systemctl enable systemd-networkd systemd-resolved ssh pocket-grow chrony pocket-firewall fail2ban wpa_supplicant@wlan0
+systemctl disable wpa_supplicant.service nftables.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online.service getty@tty1.service
+ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+C
+install -d -m700 -o 1000 -g 1000 "$W/home/sifat/.ssh" 2>/dev/null || { mkdir -p "$W/home/sifat/.ssh"; chmod 700 "$W/home/sifat/.ssh"; chown 1000:1000 "$W/home/sifat/.ssh"; }
+install -m600 -o 1000 -g 1000 "$KEY" "$W/home/sifat/.ssh/authorized_keys"
+rm -f "$W"/etc/ssh/ssh_host_*   # unique host keys are generated on first start
+cat > "$W/etc/systemd/system/pocket-hostkeys.service" <<'S'
+[Unit]
+Description=Create SSH host keys
+Before=ssh.service
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+[Install]
+WantedBy=multi-user.target ssh.service
+S
+# the initramfs counts boots and falls back to rescue after 2 that never got here
+cat > "$W/etc/systemd/system/pocket-bootok.service" <<'S'
+[Unit]
+Description=PocketLinux: mark this boot as good
+After=ssh.service systemd-networkd.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/pocket && echo 0 > /var/lib/pocket/bootcount'
+[Install]
+WantedBy=multi-user.target
+S
+chroot "$W" systemctl enable pocket-hostkeys pocket-bootok
+rm -rf "$W/var/cache/apt/archives/"*.deb "$W/var/lib/apt/lists/"*
+rm -f "$OUT"; truncate -s ${SIZE}M "$OUT"
+mkfs.ext4 -q -L pocket-root -d "$W" "$OUT"
+e2fsck -fn "$OUT" | tail -1
+ls -la "$OUT"

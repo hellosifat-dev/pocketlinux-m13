@@ -1,0 +1,80 @@
+#!/bin/sh
+# PocketLinux M13 stage 1: USB network + SSH rescue, then root filesystem on userdata.
+# Without a root filesystem (or with /etc/pocket-rescue on it) the phone stays in this rescue system.
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+/bin/busybox --install -s /bin 2>/dev/null
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /run /tmp /config /mnt/root
+mount -t devpts devpts /dev/pts; mount -t tmpfs run /run; mount -t tmpfs tmp /tmp
+mount -t configfs none /config
+exec >/run/init.log 2>&1
+echo "pocket-init: start" > /dev/kmsg
+# Samsung's TEEGRIS threads block forever without Android's tzdaemon; the kernel would panic
+# on hung_task after about 240 s, so turn that check off.
+echo 0 > /proc/sys/kernel/hung_task_panic
+echo 0 > /proc/sys/kernel/hung_task_timeout_secs
+
+# --- USB gadget: RNDIS (Windows binds its own driver) -------------------------------------------
+G=/config/usb_gadget/g1
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/rndis.usb0
+echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+echo "PocketLinux M13" > $G/strings/0x409/product
+echo "PocketLinux" > $G/strings/0x409/manufacturer
+echo m13-rescue > $G/strings/0x409/serialnumber
+echo "RNDIS" > $G/configs/c.1/strings/0x409/configuration
+echo 1 > $G/os_desc/use; echo 0xcd > $G/os_desc/b_vendor_code; echo MSFT100 > $G/os_desc/qw_sign
+echo RNDIS > $G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id
+echo 5162001 > $G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
+echo 02:00:00:13:00:01 > $G/functions/rndis.usb0/dev_addr
+echo 02:00:00:13:00:02 > $G/functions/rndis.usb0/host_addr
+ln -s $G/functions/rndis.usb0 $G/configs/c.1/
+ln -s $G/configs/c.1 $G/os_desc/
+for i in $(seq 40); do U=$(ls /sys/class/udc 2>/dev/null | head -1); [ -n "$U" ] && break; sleep 0.5; done
+echo "$U" > $G/UDC
+echo "pocket-init: udc=$U" > /dev/kmsg
+# Samsung kernels may name the interface rndis0 instead of usb0: ask the gadget
+for i in $(seq 20); do N=$(cat $G/functions/rndis.usb0/ifname 2>/dev/null); [ -n "$N" ] && [ -d /sys/class/net/$N ] && break; sleep 0.5; done
+[ -d /sys/class/net/$N ] || N=$(ls /sys/class/net | grep -v -E "^(lo|dummy|sit|ip6|tunl|bond)" | head -1)
+echo "pocket-init: net=$N" > /dev/kmsg
+ip link set lo up; ip addr add 172.16.42.1/24 dev $N; ip link set $N up
+mkdir -p /var/run /var/lib/misc
+printf "start 172.16.42.2\nend 172.16.42.2\ninterface $N\noption subnet 255.255.255.0\noption lease 86400\n" > /run/udhcpd.conf
+touch /var/lib/misc/udhcpd.leases; udhcpd /run/udhcpd.conf &
+
+# --- SSH ----------------------------------------------------------------------------------------
+hostname m13-rescue
+mkdir -p /etc/dropbear /root/.ssh; chmod 700 /root/.ssh
+dropbear -R -p 22 2>/run/dropbear.log &
+sleep 1; pgrep dropbear >/dev/null || echo "pocket-init: dropbear failed: $(tail -c 300 /run/dropbear.log)" > /dev/kmsg
+# fallback for debugging: root shell on telnet, reachable only through the USB cable address
+telnetd -b 172.16.42.1:23 -l /bin/sh
+
+# --- root filesystem on userdata -------------------------------------------------------------------
+R=/dev/mmcblk0p38
+for i in $(seq 20); do [ -b $R ] && break; sleep 0.5; done
+if mount -t ext4 -o noatime $R /mnt/root 2>/run/mount.err; then
+	# Escape hatches, so a broken root filesystem never needs Download Mode:
+	#  - touch /run/stay (over telnet or SSH) within the first 10 s to stay in rescue;
+	#  - after 2 boots in a row that never reached pocket-bootok.service, stay in rescue.
+	CNT=/mnt/root/var/lib/pocket/bootcount
+	mkdir -p /mnt/root/var/lib/pocket
+	C=$(cat $CNT 2>/dev/null); case "$C" in ''|*[!0-9]*) C=0;; esac
+	for i in $(seq 10); do [ -e /run/stay ] && break; sleep 1; done
+	if [ -e /run/stay ]; then
+		echo "pocket-init: /run/stay found, staying in rescue" > /dev/kmsg
+	elif [ "$C" -ge 2 ]; then
+		echo "pocket-init: $C failed boots, staying in rescue (echo 0 > $CNT to retry)" > /dev/kmsg
+	elif { [ -e /mnt/root/sbin/init ] || [ -L /mnt/root/sbin/init ]; } && [ ! -e /mnt/root/etc/pocket-rescue ]; then
+		echo $((C + 1)) > $CNT
+		dmesg > /mnt/root/var/lib/pocket/stage1-dmesg.txt; cp /run/init.log /mnt/root/var/lib/pocket/ 2>/dev/null
+		sync
+		echo "pocket-init: switching to userdata" > /dev/kmsg
+		pkill dropbear; pkill udhcpd; pkill telnetd
+		umount /config /tmp /dev/pts
+		for m in proc sys dev run; do mount --move /$m /mnt/root/$m; done
+		exec switch_root /mnt/root /sbin/init
+	fi
+	umount /mnt/root
+fi
+echo "pocket-init: rescue (no usable root)" > /dev/kmsg
+while :; do sleep 60; done

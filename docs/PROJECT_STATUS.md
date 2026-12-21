@@ -1,7 +1,7 @@
 # Project Status — PocketLinux M13
 
-**Last updated:** 2026-12-07  
-**Current phase:** Phase 3 — Minimal Native Linux Boot
+**Last updated:** 2026-12-21  
+**Current phase:** Phase 4 — Ubuntu 24.04 server running natively (Android removed)
 
 ---
 
@@ -9,14 +9,38 @@
 
 | Category | Status |
 |---|---|
-| Device backups | ⚠️ Partial — critical partitions backed up; super/EFS/modem pending |
-| Recovery readiness | ⚠️ Odin3 path documented; device-side hash verification pending |
-| Kernel source | ✅ physwizz/M135FU-U-s8 cloned and compiled |
-| Kernel compilation | ✅ Image.gz 16 MB built (clang 18, Mali disabled) |
-| initramfs | ✅ 382 KB CPIO.gz (BusyBox 1.36.1 static ARM64) |
-| Boot image assembly | ❌ Pending approval |
-| SSH | ❌ Not yet started |
-| Debian rootfs | ❌ Not yet started |
+| Device backups | ✅ All partitions except super/userdata, SHA-256 verified (kept privately, never in this repo) |
+| Boot image | ✅ Stock Samsung kernel + PocketLinux initramfs (`initramfs-v2/`), built with `scripts/make-bootimg.py` |
+| Rescue system | ✅ USB RNDIS 172.16.42.1, dropbear SSH (key only) + telnet on the cable |
+| Root filesystem | ✅ Ubuntu 24.04 arm64 on userdata (`/dev/mmcblk0p38`), built with `rootfs/build-rootfs.sh` |
+| SSH | ✅ OpenSSH, key only, no root login; USB cable and Wi-Fi |
+| Wi-Fi | ✅ Samsung SCSC driver from the stock kernel, wpa_supplicant@wlan0, DHCP |
+| Firewall | ✅ Legacy iptables (`pocket-firewall`), fail2ban for sshd |
+| Own kernel build | ⚠️ Boots (clang 18, `-mstrict-align`), but the USB gadget never comes up |
+
+## Phase 4 — how the phone boots now
+
+1. The bootloader shows the orange "unlocked" warning and waits for a **Power key press** on every boot.
+   This cannot be skipped in software, so keep the phone on a charger.
+2. The initramfs sets up the RNDIS gadget (PC gets 172.16.42.2 by DHCP), starts dropbear and telnet,
+   then mounts userdata.
+3. Escape hatches before `switch_root`: `touch /run/stay` within 10 s keeps the rescue system; after
+   2 boots that never reached `pocket-bootok.service` it also stays in rescue. A new boot image can be
+   written to `/dev/mmcblk0p18` from rescue, so Download Mode is only needed if the boot image itself is broken.
+4. Ubuntu (systemd) takes over; networkd configures `rndis0` and `wlan0`.
+
+### Samsung quirks found
+
+- **hung_task panic after ~240 s.** The TEEGRIS (TrustZone) kernel threads wait forever for Android's
+  `tzdaemon`; the Samsung kernel panics on hung tasks. Fixed with `hung_task_panic=0` on the cmdline,
+  in the init and in `/etc/sysctl.d/90-pocket-hungtask.conf`. Crash reasons are readable in
+  `/proc/reset_reason_extra_info` after the next boot.
+- **No nf_tables** in the stock kernel, only legacy iptables; fail2ban is set to `iptables-legacy`.
+- **No CONFIG_FHANDLE / AUTOFS4.** systemd 255 still boots; root is left out of fstab so it never waits
+  for a device unit.
+- **The gadget interface is `rndis0`**, not `usb0`.
+- **Heimdall over usbipd:** a failed upload hangs the bootloader; it needs a full restart
+  (Volume Down + Power) into Download Mode before the next try.
 
 ---
 
