@@ -18,7 +18,8 @@
 | Firewall | ✅ Legacy iptables (`pocket-firewall`), fail2ban for sshd |
 | Server extras | ✅ Same as the Poco M3 server: `pocket` greeting, zram swap, Wi-Fi watchdog, 80 % charge limit, mDNS, unattended upgrades |
 | Boot logos | ✅ Samsung pictures in `up_param` replaced by Pocket Linux ones (`scripts/make-boot-logos.py`) |
-| Own kernel build | ⚠️ Boots (clang 18, `-mstrict-align`), but the USB gadget never comes up; Docker needs it |
+| Own kernel build | ✅ `scripts/build-kernel-docker.sh` (clang 18, `-mstrict-align`): boots, USB, Wi-Fi |
+| Docker | ✅ docker.io with legacy iptables on the own kernel; containers, bridge networking and published ports work |
 
 ## Phase 4 — how the phone boots now
 
@@ -160,9 +161,25 @@ All backups captured via `adb shell 'cmd' > file` on Windows were CRLF-corrupted
 
 ---
 
+## Testing a kernel safely
+
+`pocket-bootonce.service` makes a test kernel boot only once:
+
+```sh
+sudo cp /var/lib/pocket/boot/known-good.img /var/lib/pocket/boot-once.img
+sudo dd if=test.img of=/dev/mmcblk0p18 bs=1M conv=fsync
+sudo reboot
+```
+
+Early in that boot the known good image is written back, so a test kernel that reaches userspace
+but is otherwise broken is gone after the next reboot. A kernel that never reaches userspace still
+needs Download Mode (buttons).
+
+Docker needs `iptables` and `ip6tables` switched to the legacy alternatives
+(`update-alternatives --set iptables /usr/sbin/iptables-legacy`); the kernels have no nf_tables and
+no multiport match.
+
 ## Open Items
 
-1. ⬜ Own kernel with namespaces, POSIX message queues and bridge support, so Docker containers run.
-   The stock kernel cannot run them. Test only with someone next to the phone: a kernel that does not
-   boot needs Download Mode, which takes the buttons.
-2. ⬜ Find why the USB gadget does not come up with a self-built kernel (compiler or config).
+1. ⬜ The earlier self-built kernel (v2c) had no USB gadget; the current one does. Probably the config
+   (now the stock one plus Docker options); not investigated further.

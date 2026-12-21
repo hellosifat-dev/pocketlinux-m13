@@ -72,6 +72,13 @@ for T in iptables-legacy ip6tables-legacy; do
   $T -A INPUT -p tcp --dport 22 -j ACCEPT
 done
 iptables-legacy -A INPUT -p icmp -j ACCEPT
+# name lookups on the LAN: mDNS (server-m13.local) and LLMNR (plain server-m13)
+for T in iptables-legacy ip6tables-legacy; do
+  # the Samsung kernels have no multiport match
+  $T -A INPUT -p udp --dport 5353 -j ACCEPT
+  $T -A INPUT -p udp --dport 5355 -j ACCEPT
+  $T -A INPUT -p tcp --dport 5355 -j ACCEPT
+done
 iptables-legacy -A INPUT -i rndis0 -p udp --dport 67 -j ACCEPT
 iptables-legacy -A INPUT -p udp --sport 67 --dport 68 -j ACCEPT
 ip6tables-legacy -A INPUT -p ipv6-icmp -j ACCEPT
@@ -161,7 +168,22 @@ ExecStart=/bin/sh -c 'mkdir -p /var/lib/pocket && echo 0 > /var/lib/pocket/bootc
 [Install]
 WantedBy=multi-user.target
 S
-chroot "$W" systemctl enable pocket-hostkeys pocket-bootok
+# test a kernel safely: write the test image to the boot partition and put the known good one in
+# /var/lib/pocket/boot-once.img; early in the next boot it goes back, so the test kernel runs only once
+cat > "$W/etc/systemd/system/pocket-bootonce.service" <<'S'
+[Unit]
+Description=PocketLinux: put the saved boot image back (test kernels boot only once)
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/var/lib/pocket/boot-once.img
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "dd if=/var/lib/pocket/boot-once.img of=/dev/mmcblk0p18 bs=1M conv=fsync status=none && mv /var/lib/pocket/boot-once.img /var/lib/pocket/boot-once.done && sync"
+[Install]
+WantedBy=sysinit.target
+S
+chroot "$W" systemctl enable pocket-hostkeys pocket-bootok pocket-bootonce
 rm -rf "$W/var/cache/apt/archives/"*.deb "$W/var/lib/apt/lists/"*
 rm -f "$OUT"; truncate -s ${SIZE}M "$OUT"
 mkfs.ext4 -q -L pocket-root -d "$W" "$OUT"
