@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep the screen off: this phone is a headless server
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/sys/class/backlight/panel/brightness
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c "echo 0 > /sys/class/backlight/panel/brightness; echo 1 > /sys/class/graphics/fb0/blank || true"
+
+[Install]
+WantedBy=sysinit.target
