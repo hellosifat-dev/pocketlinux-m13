@@ -1,139 +1,119 @@
-# PocketLinux M13
+<p align="center">
+  <img src="docs/images/hero.png" alt="Pocket Linux on a Samsung Galaxy M13: start animation, home screen and monitor" width="100%">
+</p>
 
-**Native Debian ARM64 Linux on the Samsung Galaxy M13 — SSH-First, Server-First**
+<h1 align="center">Pocket Linux for the Galaxy M13</h1>
 
-> ⚠️ **EXPERIMENTAL.** This project is in active early development. It is designed for one specific hardware unit. It is **not** supported on other devices without independent porting effort. Proceed only if you understand the risks.
+<p align="center">
+  <b>A Samsung Galaxy M13 turned into a small Ubuntu server.</b><br>
+  Android is gone: Ubuntu 24.04 runs directly on the phone, with Docker, SSH over Wi-Fi or USB,<br>
+  and a live status screen on the phone itself.
+</p>
 
----
+<p align="center">
+  <img alt="Ubuntu 24.04" src="https://img.shields.io/badge/Ubuntu-24.04_LTS-cc4828?style=flat-square&logo=ubuntu&logoColor=white">
+  <img alt="Kernel 4.19" src="https://img.shields.io/badge/kernel-4.19_Samsung-262521?style=flat-square&logo=linux&logoColor=white">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-works-6fb98a?style=flat-square&logo=docker&logoColor=white">
+  <img alt="Device" src="https://img.shields.io/badge/device-SM--M135FU-7fa6d6?style=flat-square&logo=samsung&logoColor=white">
+</p>
 
-## Vision
+> [!WARNING]
+> **This erases the phone** and needs an unlocked bootloader. It was built for one SM-M135FU on
+> firmware M135FUXXS5DXD6 and has not been tried on any other model. A wrong step can leave the
+> phone stuck in Download Mode. Read [docs/RECOVERY_GUIDE.md](docs/RECOVERY_GUIDE.md) first. No warranty.
 
-PocketLinux M13 transforms a Samsung Galaxy M13 (SM-M135FU) smartphone into a standalone native ARM64 Linux computer. The operating system runs directly on the hardware, independent of Android.
+## What it looks like
 
-The initial target is a headless Debian ARM64 server, remotely administered via SSH over USB networking. A touch-friendly mobile desktop (Phosh) will follow once the core server is stable.
+| Start animation | Home | Monitor | Help |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/images/start-animation.png" width="200"> | <img src="docs/images/screen-home.png" width="200"> | <img src="docs/images/screen-monitor.png" width="200"> | <img src="docs/images/screen-help.png" width="200"> |
+| Plays while the server starts | Health, services, apps, latest events | Every core, memory, storage, busiest programs | Buttons and commands |
 
-This is not a chroot, proot, or Android-hosted Linux. It is a native kernel boot replacing the Android boot image.
+The phone's own boot picture is replaced too (<a href="docs/images/boot-logo.jpg">boot logo</a>).
+On the phone, **Power** switches the screen light and **Volume** changes the tab. From a computer,
+`phone-screen` opens the same terminal over SSH, and anything typed there shows on the phone.
 
----
+## What works
 
-## Target Device
+Tested on one phone on 2026-12-21, after a full reinstall.
 
-| Property | Value |
+| Item | State |
 |---|---|
-| Device | Samsung Galaxy M13 |
-| Model | SM-M135FU |
-| Codename | m13 |
-| SoC | Samsung Exynos 850 / Exynos3830 |
-| CPU | 8× ARM Cortex-A55 |
-| GPU | ARM Mali-G52 MP1 |
-| RAM | 6 GB |
-| Storage | 128 GB |
-| Bootloader | Unlocked |
-| Android | 14 (M135FUXXU5DXA1) |
+| Start without touching the phone, restart from Linux | ✅ SSH answers about 40 s after power-on; 8 restarts in a row without a fault |
+| Wi-Fi (WPA2), fixed address, name `server-m13` on the LAN | ✅ about 80 Mbit/s |
+| Wi-Fi that reconnects by itself | ✅ back within 3 minutes after the link is cut |
+| Network over the USB cable | ✅ about 200 Mbit/s, works when Wi-Fi is down |
+| Docker and Docker Compose, apps that come back after a restart | ✅ |
+| Firewall (only SSH and name lookups open), fail2ban, key-only SSH | ✅ |
+| Security updates by themselves, `sudo pocket-update` for everything | ✅ |
+| Full load on all 8 cores | ✅ 2.0 GHz, levels off around 80 °C, no throttling in 90 s |
+| 5 GB of memory in use, compressed swap (zram) | ✅ |
+| microSD card, mounted at `/srv/sdcard` | ✅ ext4, FAT32, exFAT, NTFS (read only) |
+| Charging stops at 80 % to spare the battery | ✅ |
+| Screen: start animation, status terminal, buttons | ✅ |
+| Touch, sound, camera, mobile network, Bluetooth, GPU | ❌ not used or not working |
+| Running for weeks | ⏳ not tested yet |
 
----
+6 GB of memory (5.5 GB usable), 128 GB storage with about 100 GB free for apps.
 
-## Development Milestones
+## How it works
 
-| Version | Milestone | Status |
-|---|---|---|
-| v0.1.0 | First native Linux boot | 🔄 In progress |
-| v0.2.0 | First native SSH connection | ⏳ Planned |
-| v0.3.0 | Functional Debian ARM64 | ⏳ Planned |
-| v0.4.0 | Portable server environment | ⏳ Planned |
-| v0.5.0 | Stable networking | ⏳ Planned |
-| v0.6.0 | Initial graphical interface | ⏳ Planned |
-| v1.0.0 | Validated stable installation | ⏳ Future |
-
----
-
-## Current State
-
-**Phase 3 — Minimal Native Linux Boot (in progress)**
-
-Completed:
-- Full hardware diagnostic and characterization
-- Feasibility research (postmarketOS, mainline, Halium)
-- Backup of critical partitions (boot, recovery, vbmeta, dtb, dtbo)
-- Boot image analysis and device tree extraction (7,362-line base DTS, 8,173-line overlay)
-- Downstream Samsung kernel compilation (4.19.198, ARM64, Image.gz 16 MB)
-- Minimal ARM64 initramfs (BusyBox 1.36.1 static, 382 KB CPIO)
-
-Pending approval:
-- Device-side partition hash verification
-- First experimental boot image assembly and flash
-
-See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for full detail.
-
----
-
-## Repository Structure
-
-```
-PocketLinux-M13/
-├── docs/               Documentation and status
-├── kernel/configs/     Kernel defconfigs and patches
-├── device-tree/        Extracted M13 device tree sources (DTS)
-├── patches/            Kernel and system patches
-├── initramfs/          Stage 1 minimal initramfs source
-├── rootfs/             Debian rootfs build scripts (future)
-├── networking/         USB gadget and network configuration
-├── server/             Server software configuration
-├── desktop/            Phosh/graphical environment (future)
-├── scripts/            Build and utility scripts
-├── configs/            System configuration files
-├── tests/              Test procedures and results
-└── artifacts/          Build artifact checksums and metadata
+```text
+power on ─▶ Samsung bootloader ─▶ boot partition: own 4.19 kernel + small initramfs
+                                         │
+                                         ▼
+                         userdata partition: Ubuntu 24.04 (ext4)
+                                         │
+              systemd ─▶ SSH · Docker · firewall · Wi-Fi · status screen
 ```
 
-**Private (not in this repository):**
-- Raw partition backup images (EFS, boot, super, etc.)
-- Private SSH keys
-- Device-specific identity data
+- **Kernel:** Samsung's 4.19 source for the M13, built with clang 18 from the stock config plus what
+  Docker needs. Test kernels boot only once, then the known good one comes back by itself.
+- **Initramfs:** mounts Ubuntu, counts failed starts and falls back to a rescue system with SSH over
+  USB after two of them.
+- **Screen:** this kernel has no Linux console, so a small program draws a terminal straight onto
+  the framebuffer. Samsung's display driver needs an unblank and a pan for every picture.
+- **Samsung parts stay:** the bootloader refuses to start when the Android partitions are wiped, so
+  they are kept (they never run). Only `boot` and `userdata` belong to Linux.
 
----
+The details, and everything learned on the way, are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-## Safety Warning
+## Daily use
 
-Modifying a device bootloader or boot partition carries real risk.
+```sh
+ssh sifat@server-m13          # or over the cable: ssh sifat@172.16.43.1
+sudo pocket-update            # update Ubuntu and the running containers
+phone-screen tab Monitor      # show a tab on the phone
+phone-screen light 40         # screen brightness in percent, 0 switches it off
+cd /srv/apps/myapp && docker compose up -d
+```
 
-- Always maintain a complete backup of all critical partitions before experimenting.
-- Ensure Samsung Download Mode is accessible (hardware-level recovery).
-- Never modify EFS, modem, or identity partitions.
-- Never flash images built for a different Samsung model.
-- Recovery is possible but NOT guaranteed.
+## Repository
 
-Read [docs/RECOVERY_GUIDE.md](docs/RECOVERY_GUIDE.md) before modifying the device.
+| Folder | Content |
+|---|---|
+| `rootfs/` | `build-rootfs.sh` builds the Ubuntu image; `overlay/` holds the files added to it |
+| `rootfs/overlay/usr/local/lib/phone-screen/` | Start animation, status pages, framebuffer terminal |
+| `scripts/` | Kernel build, boot logos, helpers |
+| `kernel/configs/` | Stock kernel configuration |
+| `docs/` | Status, recovery, hardware notes, pictures |
 
----
+Not in this repository: partition backups, firmware, Wi-Fi keys, SSH keys or anything that
+identifies a phone. Everyone builds their own image.
 
-## Building
+## Thanks
 
-See [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md) for the full reproducible build process.
-
-**Quick reference:**
-- Host: Ubuntu 24.04 (WSL2 on Windows or native Linux)
-- Kernel: Samsung downstream 4.19.198 (physwizz/M135FU-U-s8)
-- Compiler: Android Clang r383902b (or system Clang 18 with `-w` for validation builds)
-- initramfs: BusyBox 1.36.1 static ARM64
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Issues and discussions are open.
-
-This is a community effort. If you have a Samsung Galaxy M13 and kernel development experience, your contributions are welcome.
-
----
+- [physwizz/M135FU-U-s8](https://github.com/physwizz/M135FU-U-s8) for the M13 kernel source
+- [samloader-rs](https://github.com/topjohnwu/samloader-rs) for downloading and flashing official firmware
+- [pyte](https://github.com/selectel/pyte) for the terminal emulation behind the screen
+- [JetBrains Mono](https://www.jetbrains.com/lp/mono/) and [Inter](https://rsms.me/inter/) fonts
+  (SIL Open Font License), installed from Ubuntu's packages
+- The screen and start animation come from the sister project for the Poco M3
 
 ## License
 
-Original project scripts and tools: MIT  
-Linux kernel: GPL-2.0-only  
-BusyBox: GPL-2.0-only  
-See [LICENSES/](LICENSES/) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full attribution.
+Project scripts: [MIT](LICENSE). The phone screen files (`rootfs/overlay/usr/local/lib/phone-screen/`)
+are shared with the Poco M3 project and are GPL-2.0-only. The Linux kernel and BusyBox are
+GPL-2.0-only. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
----
-
-*PocketLinux M13 is not affiliated with Samsung or Google.*
+Not affiliated with Samsung, Google or Canonical.

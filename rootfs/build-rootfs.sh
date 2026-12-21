@@ -6,7 +6,7 @@ set -e
 OUT=$1; SIZE=$2; KEY=$3; WIFI=$4
 W=${WORKDIR:-/root/m13-build/rootfs-work}
 rm -rf "$W"; mkdir -p "$W"
-debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono \
+debootstrap --arch=arm64 --variant=minbase --components=main,universe --include=systemd,systemd-sysv,systemd-resolved,udev,dbus,openssh-server,iproute2,iputils-ping,netbase,ca-certificates,sudo,nano,curl,wpasupplicant,iw,iptables,fail2ban,unattended-upgrades,kmod,less,procps,e2fsprogs,tzdata,locales,htop,chrony,rfkill,net-tools,usbutils,pciutils,wireless-regdb,cloud-guest-utils,docker.io,docker-compose-v2,tmux,python3-pyte,python3-pil,fonts-inter,fonts-jetbrains-mono \
   noble "$W" http://ports.ubuntu.com/ubuntu-ports
 echo server-m13 > "$W/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 server-m13\n' > "$W/etc/hosts"
@@ -144,6 +144,10 @@ systemctl enable systemd-networkd systemd-resolved ssh pocket-grow chrony pocket
 systemctl disable wpa_supplicant.service nftables.service 2>/dev/null || true
 systemctl mask systemd-networkd-wait-online.service getty@tty1.service
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+# Docker: this kernel has no nf_tables, only legacy iptables
+update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null
+update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null
+usermod -aG docker sifat
 C
 install -d -m700 -o 1000 -g 1000 "$W/home/sifat/.ssh" 2>/dev/null || { mkdir -p "$W/home/sifat/.ssh"; chmod 700 "$W/home/sifat/.ssh"; chown 1000:1000 "$W/home/sifat/.ssh"; }
 install -m600 -o 1000 -g 1000 "$KEY" "$W/home/sifat/.ssh/authorized_keys"

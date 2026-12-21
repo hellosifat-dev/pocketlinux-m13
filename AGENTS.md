@@ -1,5 +1,12 @@
 # AGENTS.md — Instructions for AI Coding Agents
 
+> **Current state (2026-12-21):** the port is done and in daily use. Ubuntu 24.04 runs from
+> `userdata`, an own 4.19 kernel from `boot`; Docker, Wi-Fi, USB network, the phone screen and the
+> microSD card work. Start from [README.md](README.md) and [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+> Never wipe the Android partitions (the bootloader then stops in Download Mode), and never test a
+> boot image without `pocket-bootonce`. The device notes below describe the start of the project.
+
+
 **Project:** PocketLinux M13  
 **Purpose:** Enable any AI agent to continue development without restarting previous work.
 

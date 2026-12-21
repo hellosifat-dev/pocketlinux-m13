@@ -366,7 +366,7 @@ def help_page(load, facts, art):
     return [""] + box("About", about) + box("Buttons of the phone", rows((("Volume", "next or previous tab"), ("Power", "light on or off")))) \
         + box("From a computer, over SSH", rows((("phone-screen", "type here, on this screen"), ("phone-screen run CMD", "run a command here"),
                                                  ("phone-screen tab Logs", "show a tab"), ("phone-screen light 40", "brightness in percent"),
-                                                 ("phone-screen theme sampan", "light: theme sampan, Ubuntu look: ubuntu")))) \
+                                                 ("phone-screen theme NAME", "cognova, sampan (light) or ubuntu")))) \
         + box("Where things are", rows((("pocket", "logo and state of the server"), ("/srv/apps", "a folder for each app"), ("docker compose up -d", "start an app"),
                                         ("docker compose logs -f", "what an app says"), ("journalctl -f", "what the system says"))))
 

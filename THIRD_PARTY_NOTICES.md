@@ -41,3 +41,15 @@ on the device and is derived from Samsung's GPL-licensed kernel sources.
 
 For complete license texts, see the LICENSES/ directory.
 Consult each upstream project for their full licensing terms.
+
+## Phone screen (rootfs/overlay/usr/local/lib/phone-screen/)
+
+**License:** GPL-2.0-only  
+Start animation, status pages and console font generator, shared with the Poco M3 Linux server
+project by the same author. `fbterm.py` uses [pyte](https://github.com/selectel/pyte) (LGPL-3.0),
+installed from Ubuntu's `python3-pyte` package.
+
+## Fonts
+
+JetBrains Mono and Inter, SIL Open Font License 1.1, installed from Ubuntu's `fonts-jetbrains-mono`
+and `fonts-inter` packages; not stored in this repository.
