@@ -1,0 +1,9 @@
+[Unit]
+Description=End the start animation a while after the server is up, then switch the screen off
+After=multi-user.target
+[Service]
+Type=simple
+# let the animation finish and show the services starting, then keep the last picture a minute
+ExecStart=/bin/sh -c 'sleep 20; systemctl stop boot-splash.service; sleep 60; echo 0 > /sys/class/backlight/panel/brightness'
+[Install]
+WantedBy=multi-user.target

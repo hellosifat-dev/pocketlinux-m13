@@ -1,0 +1,16 @@
+#!/bin/sh
+# Mounts a memory card (microSD) at /media/sdcard when it is put in; called by udev.
+# exFAT cards use Samsung's sdfat driver, which the kernel registers as "sdfat".
+DEV=$1; M=/media/sdcard
+case $ACTION in
+remove) umount -l "$M" 2>/dev/null; exit 0;;
+esac
+T=$(blkid -o value -s TYPE "$DEV") || exit 0
+case $T in
+exfat|vfat) O="-t sdfat -o uid=1000,gid=1000,umask=022"; [ "$T" = vfat ] && O="-t vfat -o uid=1000,gid=1000,umask=022";;
+ext4|ext3|ext2) O="-t $T -o noatime";;
+ntfs) O="-t ntfs -o ro,uid=1000,gid=1000";;
+*) exit 0;;
+esac
+mkdir -p "$M"
+grep -q " $M " /proc/mounts || mount $O "$DEV" "$M"

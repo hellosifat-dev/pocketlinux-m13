@@ -54,6 +54,14 @@
   recovery DTBO and leaves the reboot reason on "recovery".
 - **fail2ban from the noble release fails** (`No module named 'asynchat'`); `apt full-upgrade` fixes it.
 - **`up_param` (logos) is a plain tar of JPEGs** and can be written from Linux (`/dev/mmcblk0p13`).
+- **Keep the Android partitions.** Wiping `prism`, `optics`, `cache`, `recovery` and `super` (to reuse
+  the space) made the bootloader drop into Download Mode about 7 s after every power-on, before the
+  kernel started. The bootloader was still unlocked. Restoring `recovery` or `up_param` alone did not
+  help. Flashing BL + AP + CP + HOME_CSC with `--skip BOOT,USERDATA` fixed it and kept Linux intact.
+  Treat every partition except `boot` and `userdata` as the bootloader's.
+- **Write the boot image in a session that ends with a reboot.** A `--no-reboot` session that hangs can
+  leave `boot` half written; the phone then stops at the Samsung logo with no USB device. Flashing the
+  image again from Download Mode fixed it.
 
 ---
 

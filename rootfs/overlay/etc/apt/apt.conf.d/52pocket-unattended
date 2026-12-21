@@ -1,0 +1,5 @@
+// Install bug-fix updates by themselves too, not only security ones. The kernel is not an Ubuntu
+// package here, so no automatic restarts.
+Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}-updates";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "false";

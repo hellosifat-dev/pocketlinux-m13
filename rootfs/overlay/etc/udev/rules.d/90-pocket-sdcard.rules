@@ -1,0 +1,2 @@
+# memory card: mount the first partition (or the whole card when it has none) at /media/sdcard
+ACTION=="add|remove", SUBSYSTEM=="block", KERNEL=="mmcblk1p1|mmcblk1", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/bin/systemd-run --no-block --collect --setenv=ACTION=$env{ACTION} /usr/local/sbin/pocket-sdcard $devnode"

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Updates everything on the server at once: Ubuntu packages, then the images of running containers.
+# Security updates also install by themselves every day (unattended-upgrades).
+set -e
+echo "== Ubuntu packages"
+sudo apt-get update -q
+sudo DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
+sudo apt-get -y autoremove --purge
+if command -v docker >/dev/null && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+  echo "== Container images"
+  docker ps --format '{{.Image}}' | sort -u | xargs -r -n1 docker pull -q
+  echo "(restart a container to use its new image)"
+fi
+if [ -f /var/run/reboot-required ]; then echo "== A restart finishes this update: sudo reboot"; fi
+echo "== Done"
