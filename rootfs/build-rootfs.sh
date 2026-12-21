@@ -13,6 +13,8 @@ printf '127.0.0.1 localhost\n127.0.1.1 server-m13\n' > "$W/etc/hosts"
 # No root line: the initramfs mounts userdata, and the stock kernel lacks CONFIG_FHANDLE, so a
 # device unit for it could make systemd wait.
 printf '# root (/dev/mmcblk0p38) is mounted by the PocketLinux initramfs\n' > "$W/etc/fstab"
+printf '# memory card formatted ext4 with the label pocket-sd (others are mounted by udev)\nLABEL=pocket-sd /media/sdcard ext4 noatime,nofail,x-systemd.device-timeout=5s 0 2\n' >> "$W/etc/fstab"
+install -d -o 1000 -g 1000 "$W/srv/apps"; ln -sfn /media/sdcard "$W/srv/sdcard"
 # Samsung TEEGRIS threads block forever without Android; never panic on hung tasks.
 mkdir -p "$W/etc/sysctl.d"
 printf 'kernel.hung_task_panic = 0\nkernel.hung_task_timeout_secs = 0\n' > "$W/etc/sysctl.d/90-pocket-hungtask.conf"
