@@ -15,6 +15,7 @@
 | Root filesystem | ✅ Ubuntu 24.04 arm64 on userdata (`/dev/mmcblk0p38`), built with `rootfs/build-rootfs.sh` |
 | SSH | ✅ OpenSSH, key only, no root login; USB cable and Wi-Fi |
 | Wi-Fi | ✅ Samsung SCSC driver from the stock kernel, wpa_supplicant@wlan0, DHCP |
+| Wi-Fi setup hotspot | ✅ `pocket-wifi`: hostapd on `swlan0` (AP and station at once), dnsmasq, a page at 10.42.0.1; starts after 2 min without a saved network, stops once connected. Tested end to end |
 | Firewall | ✅ Legacy iptables (`pocket-firewall`), fail2ban for sshd |
 | Server extras | ✅ Same as the Poco M3 server: `pocket` greeting, zram swap, Wi-Fi watchdog, 80 % charge limit, mDNS, unattended upgrades |
 | Phone screen | ✅ CogNova start animation, then a terminal with status tabs (ported from the Poco M3); Power = light, Volume = tab |

@@ -1,0 +1,11 @@
+[Unit]
+Description=Wi-Fi setup hotspot: join it with a phone to choose a network
+After=wpa_supplicant@wlan0.service
+Wants=wpa_supplicant@wlan0.service
+
+[Service]
+ExecStart=/usr/local/sbin/pocket-wifi hotspot
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=pocket-setup
+RuntimeDirectoryMode=0755

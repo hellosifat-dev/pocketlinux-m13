@@ -42,6 +42,7 @@ Tested on one phone on 2026-12-21, after a full reinstall.
 | Start without touching the phone, restart from Linux | ✅ SSH answers about 40 s after power-on; 8 restarts in a row without a fault |
 | Wi-Fi (WPA2), fixed address, name `server-m13` on the LAN | ✅ about 80 Mbit/s |
 | Wi-Fi that reconnects by itself | ✅ back within 3 minutes after the link is cut |
+| New Wi-Fi away from home, without a cable | ✅ with no saved network in reach, the phone opens its own hotspot after 2 minutes; join it with a phone and choose a network on the page that opens |
 | Network over the USB cable | ✅ about 200 Mbit/s, works when Wi-Fi is down |
 | Docker and Docker Compose, apps that come back after a restart | ✅ |
 | Firewall (only SSH and name lookups open), fail2ban, key-only SSH | ✅ |
@@ -73,6 +74,10 @@ power on ─▶ Samsung bootloader ─▶ boot partition: own 4.19 kernel + smal
   USB after two of them.
 - **Screen:** this kernel has no Linux console, so a small program draws a terminal straight onto
   the framebuffer. Samsung's display driver needs an unblank and a pan for every picture.
+- **Wi-Fi anywhere:** the Samsung chip can run a hotspot next to its normal connection. With no saved
+  network in reach, `pocket-wifi` starts one (hostapd, dnsmasq) whose page lists the networks around;
+  most phones open that page by themselves. The phone screen shows the hotspot's name, password and a
+  QR code. Once the server is connected again, the hotspot turns off.
 - **Samsung parts stay:** the bootloader refuses to start when the Android partitions are wiped, so
   they are kept (they never run). Only `boot` and `userdata` belong to Linux.
 
@@ -85,6 +90,8 @@ ssh sifat@server-m13          # or over the cable: ssh sifat@172.16.43.1
 sudo pocket-update            # update Ubuntu and the running containers
 phone-screen tab Monitor      # show a tab on the phone
 phone-screen light 40         # screen brightness in percent, 0 switches it off
+pocket-wifi                   # saved Wi-Fi networks; pocket-wifi add NAME PASSWORD saves one
+pocket-wifi setup             # the setup hotspot by hand (name, password and QR code: tab Network)
 cd /srv/apps/myapp && docker compose up -d
 ```
 

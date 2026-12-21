@@ -21,6 +21,7 @@ NEWS = ("sshd", "sudo", "dockerd", "charge-limit", "wifi-watch", "wpa_supplicant
 SERVICES = {"SSH": "ssh", "Docker": "docker", "Firewall": "pocket-firewall", "Wi-Fi": "wpa_supplicant@wlan0", "Updates": "unattended-upgrades"}
 WIDTH = 63
 SDCARD = "/media/sdcard"
+SETUP = "/run/pocket-setup/info"     # written by pocket-wifi while its setup hotspot is on
 blocks = " ▁▂▃▄▅▆▇█"
 
 
@@ -157,6 +158,10 @@ class Facts:
         self.services = list(zip(SERVICES, run("systemctl", "is-active", *SERVICES.values()).splitlines()))
         self.sessions = [x.split()[-1].rsplit(":", 1)[0].strip("[]").removeprefix("::ffff:") for x in
                          run("ss", "-Htn", "state", "established", "sport", "=", ":22").splitlines()]
+        try:
+            self.setup = json.loads(read(SETUP)) if os.path.exists(SETUP) else None
+        except ValueError:
+            self.setup = None
 
     @property
     def percent(self):
@@ -216,13 +221,29 @@ def dot(state):
 
 def top_bar(facts):
     """Time, Wi-Fi and battery at the top of every tab."""
-    if facts.signal is None:
+    if facts.setup:
+        wifi = "#[fg=brightyellow]Wi-Fi setup"
+    elif facts.signal is None:
         wifi = "#[fg=brightred]no Wi-Fi"
     else:
         good = 1 + sum(facts.signal > x for x in (-75, -65, -55))
         wifi = "#[fg=brightwhite]" + "▂▄▆█"[:good] + "#[fg=brightblack]" + "▂▄▆█"[good:]
     run("tmux", "-L", "phone", "set", "-g", "@left", time.strftime("#[fg=brightwhite,bold]%H:%M#[default]  %a %d %b"),
         ";", "set", "-g", "@right", f"{wifi}  #[fg=brightwhite]{facts.percent}%{' +' if facts.charging else ''}")
+
+
+def setup_box(facts):
+    """How to give the server a new Wi-Fi network: join its own hotspot, by hand or with the code."""
+    s = facts.setup
+    theme = read(os.path.expanduser("~/.config/phone-screen-theme"), "cognova")
+    code = run("qrencode", "-t", "UTF8i" if theme == "sampan" else "UTF8", "-m", "1", s["qr"]).splitlines()
+    first = "No saved Wi-Fi in reach. Join" if facts.signal is None else "To choose another network, join"
+    rows = [paint(f"{first} this server's own Wi-Fi", WHITE), paint("with a phone, then choose a network:", WHITE), "",
+            paint(f"{'Name':<10}", ORANGE) + paint(s["name"], CYAN),
+            paint(f"{'Password':<10}", ORANGE) + paint(s["password"], CYAN),
+            paint(f"{'Page':<10}", ORANGE) + paint(f"http://{s['address']}", CYAN) + paint("  (most phones open it)", DIM), ""]
+    rows += [paint("Or scan this with the phone's camera:", DIM), ""] + [" " * 12 + line for line in code]
+    return box("Wi-Fi setup", rows)
 
 
 def home(load, facts, art):
@@ -237,6 +258,8 @@ def home(load, facts, art):
     picture = ["".join(paint(c, ORANGE if sail else WHITE) for c, sail in zip(*row)) for row in zip(art["logo"], art["sail"])]
     picture = [" " * 16] + picture + [" " * 16] * (len(side) - len(picture) - 1)
     out = [""] + [a + "   " + b for a, b in zip(picture, side)] + [""]
+    if facts.setup:
+        out += [paint("● Wi-Fi setup on: ", YELLOW) + paint(f"join {facts.setup['name']}", WHITE) + paint(" (tab Network)", DIM), ""]
 
     def small(name, part, text, color, warn=True):
         return paint(f"{name:<8}", DIM) + bar(part, 9, RED if warn and part > 0.85 else color) + " " + paint(text, WHITE)
@@ -311,8 +334,9 @@ def network(load, facts, art):
     signal = facts.signal
     words = "no connection" if signal is None else f"{signal} dBm, " + ("very good" if signal > -55 else "good" if signal > -67 else "weak")
     router = re.search(r"via (\S+)", run("ip", "route", "show", "default"))
-    out = [""] + box("Wi-Fi", [f"{'Signal':<10}{words}", f"{'Address':<10}{facts.address}", f"{'Router':<10}{router[1] if router else 'none'}",
-                               f"{'Name':<10}{platform.node()}.local"])
+    out = [""] + (setup_box(facts) if facts.setup else [])
+    out += box("Wi-Fi", [f"{'Signal':<10}{words}", f"{'Address':<10}{facts.address}", f"{'Router':<10}{router[1] if router else 'none'}",
+                         f"{'Name':<10}{platform.node()}.local"])
     total = [f"{x / 1e9:.1f} GB" for x in load.old[1]]
     out += box("Traffic", traffic(load) + ["", paint(f"Since the start: {total[0]} received, {total[1]} sent", DIM)])
     known = {"22": "SSH", "80": "web", "443": "web", "53": "names", "5355": "names"}
@@ -372,6 +396,8 @@ def help_page(load, facts, art):
         + box("From a computer, over SSH", rows((("phone-screen", "type here, on this screen"), ("phone-screen run CMD", "run a command here"),
                                                  ("phone-screen tab Logs", "show a tab"), ("phone-screen light 40", "brightness in percent"),
                                                  ("phone-screen theme NAME", "cognova, sampan (light) or ubuntu")))) \
+        + box("Wi-Fi", rows((("pocket-wifi", "saved networks"), ("pocket-wifi add NAME PASS", "save a network"),
+                             ("pocket-wifi setup", "own hotspot to choose one"), ("", paint("It starts by itself with no Wi-Fi.", DIM))))) \
         + box("Where things are", rows((("pocket", "logo and state of the server"), ("/srv/apps", "a folder for each app"), ("docker compose up -d", "start an app"),
                                         ("docker compose logs -f", "what an app says"), ("journalctl -f", "what the system says"))))
 

@@ -1,0 +1,375 @@
+#!/usr/bin/python3
+"""Wi-Fi networks the server joins, and its own setup hotspot for joining a new one without a cable.
+
+  pocket-wifi                       saved networks and the connection now
+  pocket-wifi scan                  networks in reach
+  pocket-wifi add NAME [PASSWORD]   save a network (no password: an open one) and join it when in reach
+  pocket-wifi remove NAME           forget a network
+  pocket-wifi setup [on|off]        the setup hotspot: join it with a phone, then choose a network
+                                    at http://10.42.0.1 (most phones open that page by themselves)
+
+The hotspot starts by itself when no saved network has been in reach for two minutes (wifi-watch),
+and stops once the server is connected again. Its name and password show on the phone screen.
+"""
+import hashlib
+import html
+import http.server
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+CONF = "/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+STATE = "/var/lib/pocket"
+RUN = "/run/pocket-setup"
+AP, ADDRESS = "swlan0", "10.42.0.1"
+
+
+def wpa(*args):
+    return subprocess.run(["wpa_cli", "-i", "wlan0", *args], capture_output=True, text=True).stdout
+
+
+def status():
+    return dict(x.split("=", 1) for x in wpa("status").splitlines() if "=" in x)
+
+
+def unescape(text):
+    """Names as wpa_cli prints them: \\xNN, \\\\, \\" and friends."""
+    raw = re.sub(rb"\\(x[0-9a-fA-F]{2}|.)", lambda m: bytes([int(m[1][1:], 16)]) if m[1][:1] == b"x"
+                 else {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"e": b"\033"}.get(m[1], m[1]), text.encode())
+    return raw.decode(errors="replace")
+
+
+# the configuration file: a head, then blocks network={ ... }
+def load():
+    text = open(CONF).read() if os.path.exists(CONF) else "ctrl_interface=/run/wpa_supplicant\nupdate_config=0\ncountry=BD\n"
+    head = re.split(r"^network=\{", text, maxsplit=1, flags=re.M)[0].rstrip() + "\n"
+    blocks = [[x.strip() for x in body.splitlines() if x.strip()] for body in re.findall(r"^network=\{(.*?)^\}", text, re.M | re.S)]
+    return head, blocks
+
+
+def save(head, blocks):
+    text = head + "".join("\nnetwork={\n" + "".join(f"\t{x}\n" for x in b) + "}\n" for b in blocks)
+    with open(CONF + ".new", "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(text)
+    os.replace(CONF + ".new", CONF)
+
+
+def field(block, key):
+    for line in block:
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1]
+    return None
+
+
+def name_of(block):
+    value = field(block, "ssid") or ""
+    if value.startswith('"'):
+        return value[1:-1]
+    try:
+        return bytes.fromhex(value).decode(errors="replace")
+    except ValueError:
+        return value
+
+
+SEEN = {}     # name: (when, entry); one scan can miss a network, above all while the hotspot is on
+
+
+def scan():
+    """Networks in reach, the strongest first: (name, signal in dBm, needs a password)."""
+    wpa("scan")
+    time.sleep(4)
+    found = {}
+    for line in wpa("scan_results").splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) < 5 or not parts[4]:
+            continue
+        name, strength = unescape(parts[4]), int(parts[2])
+        if name not in found or strength > found[name][1]:
+            found[name] = (name, strength, any(x in parts[3] for x in ("WPA", "RSN", "WEP", "SAE")))
+    now = time.monotonic()
+    SEEN.update((name, (now, entry)) for name, entry in found.items())
+    for name, (when, entry) in list(SEEN.items()):
+        if now - when > 600:
+            del SEEN[name]
+        elif name not in found:
+            found[name] = entry
+    return sorted(found.values(), key=lambda x: -x[1])
+
+
+def add(name, password=""):
+    if not 1 <= len(name.encode()) <= 32:
+        raise ValueError("A Wi-Fi name has 1 to 32 characters.")
+    if password and not 8 <= len(password) <= 63:
+        raise ValueError("A Wi-Fi password has 8 to 63 characters.")
+    head, blocks = load()
+    if not password and any(name_of(b) == name and field(b, "key_mgmt") != "NONE" for b in blocks):
+        # a saved network chosen without a password: keep its saved key and just join it
+        for line in wpa("list_networks").splitlines()[1:]:
+            number, _, rest = line.partition("\t")
+            if unescape(rest.split("\t")[0]) == name:
+                wpa("enable_network", number)
+        wpa("reassociate")
+        return
+    blocks = [b for b in blocks if name_of(b) != name]
+    # the newest network is preferred when several saved ones are in reach
+    top = max([int(field(b, "priority") or 0) for b in blocks] + [0]) + 1
+    ssid = name.encode().hex()
+    block = [f"ssid={ssid}", "scan_ssid=1"]
+    if password:
+        # store the derived key, not the password itself
+        block.append("psk=" + hashlib.pbkdf2_hmac("sha1", password.encode(), name.encode(), 4096, 32).hex())
+    else:
+        block.append("key_mgmt=NONE")
+    block.append(f"priority={top}")
+    save(head, blocks + [block])
+    # into the running wpa_supplicant as well, so a connection that works now is not cut
+    for line in wpa("list_networks").splitlines()[1:]:
+        number, _, rest = line.partition("\t")
+        if unescape(rest.split("\t")[0]) == name:
+            wpa("remove_network", number)
+    number = wpa("add_network").strip()
+    if not number.isdigit():
+        return
+    for line in block:
+        key, value = line.split("=", 1)
+        wpa("set_network", number, key, value)
+    wpa("enable_network", number)
+    if status().get("wpa_state") != "COMPLETED":
+        wpa("reassociate")
+
+
+def remove(name):
+    head, blocks = load()
+    left = [b for b in blocks if name_of(b) != name]
+    if len(left) == len(blocks):
+        raise ValueError(f"No saved network is called {name}.")
+    save(head, left)
+    wpa("reconfigure")
+
+
+def overview():
+    now = status()
+    print("Connected to", now.get("ssid") and unescape(now["ssid"]) or "nothing",
+          f"({now['ip_address']})" if "ip_address" in now else "")
+    if os.path.exists(f"{RUN}/info"):
+        info = json.load(open(f"{RUN}/info"))
+        print(f"Setup hotspot on: {info['name']}, password {info['password']}, page http://{ADDRESS}")
+    print("\nSaved networks, preferred first:")
+    _, blocks = load()
+    for b in sorted(blocks, key=lambda b: -int(field(b, "priority") or 0)):
+        print("  " + name_of(b) + ("  (open)" if field(b, "key_mgmt") == "NONE" else ""))
+
+
+# the setup hotspot
+def credentials():
+    """The hotspot's name and password: the same on every start, the password made once per server."""
+    seed = open("/etc/machine-id").read().strip()
+    name = "PocketLinux-" + hashlib.sha256(seed.encode()).hexdigest()[:4].upper()
+    path = f"{STATE}/setup-password"
+    if not os.path.exists(path):
+        os.makedirs(STATE, exist_ok=True)
+        with open(path, "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10)) + "\n")
+    return name, open(path).read().strip()
+
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{host}: Wi-Fi</title><style>
+body{{margin:0;font:16px/1.45 system-ui,sans-serif;background:#16130f;color:#f6f4ee}}
+main{{max-width:30em;margin:auto;padding:1.2em}}h1{{font-size:1.4em;margin:.2em 0}}h1 b{{color:#cc4828}}
+p{{color:#b9b3a8}}label.net{{display:flex;gap:.7em;align-items:center;padding:.75em .9em;margin:.4em 0;
+border:1px solid #3a342c;border-radius:.6em;background:#211d18}}label.net span{{flex:1}}small{{color:#8d867a}}
+input[type=text],input[type=password]{{width:100%;box-sizing:border-box;padding:.75em;margin:.3em 0 .8em;
+font-size:1em;border-radius:.5em;border:1px solid #3a342c;background:#0f0d0a;color:#f6f4ee}}
+button{{width:100%;padding:.9em;font-size:1.05em;font-weight:600;border:0;border-radius:.6em;
+background:#cc4828;color:#fff}}a{{color:#e8a27f}}.msg{{padding:.8em 1em;border-radius:.6em;background:#2b231b}}
+.err{{background:#4a1d14}}</style></head><body><main>{body}</main></body></html>"""
+
+
+def bars(strength):
+    return "▂▄▆█"[:1 + sum(strength > x for x in (-75, -65, -55))]
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    server_version = "pocket-wifi"
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, body, code=200):
+        data = PAGE.format(host=html.escape(os.uname().nodename), body=body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def elsewhere(self):
+        """Phones look for the internet first; sending them here makes them show this page."""
+        if self.headers.get("Host", ADDRESS).split(":")[0] != ADDRESS:
+            self.send_response(302)
+            self.send_header("Location", f"http://{ADDRESS}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        return False
+
+    def do_GET(self):
+        if self.elsewhere():
+            return
+        self.send(self.form())
+
+    def form(self, message=""):
+        saved = {name_of(b) for b in load()[1]}
+        rows = "".join(
+            f'<label class="net"><input type="radio" name="ssid" value="{html.escape(n)}"{" checked" if i == 0 else ""}>'
+            f'<span>{html.escape(n)}<br><small>{"saved · " if n in saved else ""}{"password" if lock else "open"}</small></span>'
+            f"<b>{bars(s)}</b></label>" for i, (n, s, lock) in enumerate(scan()[:15]))
+        return (f'<h1><b>●</b> {html.escape(os.uname().nodename)}</h1><p>Choose the Wi-Fi this server should use.</p>{message}'
+                f'<form method="post" action="/join">{rows or "<p>No networks in reach. Reload to look again.</p>"}'
+                '<label class="net"><input type="radio" name="ssid" value=""><span>Another (hidden) network<br>'
+                '<input type="text" name="other" placeholder="Network name" autocapitalize="none"></span></label>'
+                '<p>Password <small>(empty for an open or a saved network)</small></p>'
+                '<input type="password" name="password" id="pw" autocomplete="off">'
+                '<label><input type="checkbox" onclick="pw.type=this.checked?\'text\':\'password\'"> show</label><br><br>'
+                '<button>Join</button></form><p><small><a href="/">Look again</a></small></p>')
+
+    def do_POST(self):
+        if self.elsewhere():
+            return
+        length = min(int(self.headers.get("Content-Length") or 0), 4096)
+        values = urllib.parse.parse_qs(self.rfile.read(length).decode(errors="replace"))
+        name = (values.get("ssid", [""])[0] or values.get("other", [""])[0]).strip("\r\n")
+        try:
+            add(name, values.get("password", [""])[0])
+        except ValueError as problem:
+            self.send(self.form(f'<p class="msg err">{html.escape(str(problem))}</p>'), 400)
+            return
+        self.server.joined = time.monotonic()
+        print(f"saved the network {name!r} from the setup page", flush=True)
+        self.send(f'<h1><b>●</b> Saved</h1><p class="msg">The server now joins <b>{html.escape(name)}</b>.</p>'
+                  "<p>When it is connected, this hotspot turns off, and the phone screen shows the new address. "
+                  "Join the same network with this device, then use <code>ssh sifat@"
+                  f"{html.escape(os.uname().nodename)}.local</code>.</p><p>If nothing happens within a minute, "
+                  "the password may be wrong: join this hotspot again and repeat.</p>")
+
+
+def hotspot():
+    """Runs the hotspot until the server is connected to a network again (or until stopped)."""
+    name, password = credentials()
+    os.makedirs(RUN, exist_ok=True)
+    scan()     # before the hotspot is up, while the radio can look on every channel
+    if not os.path.exists(f"/sys/class/net/{AP}"):
+        subprocess.run(["iw", "phy", "phy0", "interface", "add", AP, "type", "__ap"], check=True)
+    with open(f"{RUN}/hostapd.conf", "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(f"interface={AP}\ndriver=nl80211\nssid2={name.encode().hex()}\ncountry_code=BD\nhw_mode=g\n"
+                f"channel=6\nieee80211n=1\nwmm_enabled=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\n"
+                f"wpa_passphrase={password}\n")
+    subprocess.run(["ip", "addr", "flush", "dev", AP])
+    subprocess.run(["ip", "link", "set", AP, "up"], check=True)
+    subprocess.run(["ip", "addr", "add", f"{ADDRESS}/24", "dev", AP], check=True)
+    children = [subprocess.Popen(["hostapd", f"{RUN}/hostapd.conf"], stdout=subprocess.DEVNULL),
+                # DHCP for the phone, and every name pointing here, so phones open the page by themselves
+                subprocess.Popen(["dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", f"--interface={AP}",
+                                  "--bind-interfaces", "--except-interface=lo", f"--listen-address={ADDRESS}",
+                                  "--dhcp-range=10.42.0.10,10.42.0.60,1h", f"--address=/#/{ADDRESS}", "--no-resolv",
+                                  "--no-hosts", f"--dhcp-leasefile={RUN}/leases", "--pid-file=", "--quiet-dhcp"])]
+    server = http.server.ThreadingHTTPServer((ADDRESS, 80), Page)
+    server.joined = None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    qr = f"WIFI:T:WPA;S:{name};P:{password};;"
+    with open(f"{RUN}/info.new", "w") as f:
+        json.dump({"name": name, "password": password, "address": ADDRESS, "qr": qr}, f)
+    os.replace(f"{RUN}/info.new", f"{RUN}/info")
+    print(f"setup hotspot {name} is on; page http://{ADDRESS}", flush=True)
+    # the phone screen turns to the tab Network, where its name, password and code are
+    subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone", "select-window", "-t", "phone:Network"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    down = status().get("wpa_state") != "COMPLETED"
+    connected_since = None
+    code = 0
+    try:
+        while not stop.wait(2):
+            if any(c.poll() is not None for c in children):
+                print("hostapd or dnsmasq stopped", flush=True)
+                code = 1
+                break
+            if status().get("wpa_state") != "COMPLETED":
+                down, connected_since = True, None
+            elif down or server.joined:
+                # connected: give the page a moment, then make room
+                connected_since = connected_since or time.monotonic()
+                if time.monotonic() - connected_since > 20:
+                    print("connected to a network, the setup hotspot turns off", flush=True)
+                    break
+    finally:
+        for path in (f"{RUN}/info",):
+            if os.path.exists(path):
+                os.remove(path)
+        server.shutdown()
+        for c in children:
+            c.terminate()
+        for c in children:
+            try:
+                c.wait(5)
+            except subprocess.TimeoutExpired:
+                c.kill()
+        subprocess.run(["ip", "addr", "flush", "dev", AP])
+        subprocess.run(["ip", "link", "set", AP, "down"])
+    return code
+
+
+def main(args):
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", sys.argv[0], *args])
+    try:
+        if not args:
+            overview()
+        elif args[0] == "scan":
+            for name, strength, lock in scan():
+                print(f"{bars(strength):<5}{strength:>4} dBm  {'🔒' if lock else '  '} {name}")
+        elif args[0] == "add" and len(args) in (2, 3):
+            add(args[1], args[2] if len(args) == 3 else "")
+            print(f"Saved {args[1]}. The server joins it when it is in reach.")
+        elif args[0] == "remove" and len(args) == 2:
+            remove(args[1])
+            print(f"Forgot {args[1]}.")
+        elif args[0] == "setup":
+            what = args[1] if len(args) > 1 else "on"
+            if what not in ("on", "off"):
+                raise ValueError("Use: pocket-wifi setup on|off")
+            subprocess.run(["systemctl", "start" if what == "on" else "stop", "pocket-setup"], check=True)
+            if what == "on":
+                for _ in range(30):
+                    if os.path.exists(f"{RUN}/info"):
+                        break
+                    time.sleep(0.5)
+                overview()
+        elif args[0] == "hotspot":
+            return hotspot()
+        else:
+            print(__doc__.strip())
+            return 2
+    except ValueError as problem:
+        print(problem, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

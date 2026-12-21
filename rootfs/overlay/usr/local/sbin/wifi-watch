@@ -1,7 +1,18 @@
 #!/bin/bash
 # Restarts the Wi-Fi connection when the router has not answered for 3 checks in a row.
 # Asks for the router's hardware address, because some routers do not answer ping.
-N=/run/wifi-watch.failed
+# When no saved network has been joined for 2 checks, it starts the setup hotspot (pocket-wifi).
+N=/run/wifi-watch.failed D=/run/wifi-watch.down
+state=$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
+if [ "$state" = COMPLETED ]; then
+    rm -f $D
+else
+    d=$(($(cat $D 2>/dev/null || echo 0) + 1)); echo $d > $D
+    if [ $d -ge 2 ] && [ -x /usr/local/sbin/pocket-wifi ] && ! systemctl -q is-active pocket-setup; then
+        echo "no saved Wi-Fi joined for $d checks, starting the setup hotspot"
+        systemctl start --no-block pocket-setup
+    fi
+fi
 gw=$(ip route show default dev wlan0 2>/dev/null | awk '{print $3; exit}')
 if [ -n "$gw" ]; then
     for i in 1 2 3; do
@@ -14,6 +25,8 @@ fi
 n=$(($(cat $N 2>/dev/null || echo 0) + 1)); echo $n > $N
 echo "router does not answer, check $n"
 [ $((n % 3)) = 0 ] || exit 0
+# while the hotspot waits for someone to choose a network, a restart only gets in the way
+systemctl -q is-active pocket-setup && exit 0
 echo "restarting the Wi-Fi connection"
 systemctl restart wpa_supplicant@wlan0
 sleep 5; networkctl reconfigure wlan0
