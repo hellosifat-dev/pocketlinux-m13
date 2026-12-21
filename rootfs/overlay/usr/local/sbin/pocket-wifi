@@ -16,6 +16,7 @@ import html
 import http.server
 import json
 import os
+import pwd
 import re
 import secrets
 import signal
@@ -29,6 +30,7 @@ CONF = "/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
 STATE = "/var/lib/pocket"
 RUN = "/run/pocket-setup"
 AP, ADDRESS = "swlan0", "10.42.0.1"
+USER = pwd.getpwuid(1000).pw_name      # the owner of the phone screen
 
 
 def wpa(*args):
@@ -118,6 +120,7 @@ def add(name, password=""):
                 wpa("enable_network", number)
         wpa("reassociate")
         return
+    old = [b for b in blocks if name_of(b) == name]
     blocks = [b for b in blocks if name_of(b) != name]
     # the newest network is preferred when several saved ones are in reach
     top = max([int(field(b, "priority") or 0) for b in blocks] + [0]) + 1
@@ -129,6 +132,8 @@ def add(name, password=""):
     else:
         block.append("key_mgmt=NONE")
     block.append(f"priority={top}")
+    # keep a mark such as id_str=home (the Poco M3 gives a home network its fixed address by it)
+    block += [x for b in old for x in b if x.startswith("id_str=")][:1]
     save(head, blocks + [block])
     # into the running wpa_supplicant as well, so a connection that works now is not cut
     for line in wpa("list_networks").splitlines()[1:]:
@@ -169,6 +174,11 @@ def overview():
 
 
 # the setup hotspot
+def country():
+    found = re.search(r"^country=(\w\w)", load()[0], re.M)
+    return found[1] if found else "US"
+
+
 def credentials():
     """The hotspot's name and password: the same on every start, the password made once per server."""
     seed = open("/etc/machine-id").read().strip()
@@ -259,7 +269,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         print(f"saved the network {name!r} from the setup page", flush=True)
         self.send(f'<h1><b>●</b> Saved</h1><p class="msg">The server now joins <b>{html.escape(name)}</b>.</p>'
                   "<p>When it is connected, this hotspot turns off, and the phone screen shows the new address. "
-                  "Join the same network with this device, then use <code>ssh sifat@"
+                  f"Join the same network with this device, then use <code>ssh {html.escape(USER)}@"
                   f"{html.escape(os.uname().nodename)}.local</code>.</p><p>If nothing happens within a minute, "
                   "the password may be wrong: join this hotspot again and repeat.</p>")
 
@@ -273,7 +283,7 @@ def hotspot():
         subprocess.run(["iw", "phy", "phy0", "interface", "add", AP, "type", "__ap"], check=True)
     with open(f"{RUN}/hostapd.conf", "w") as f:
         os.fchmod(f.fileno(), 0o600)
-        f.write(f"interface={AP}\ndriver=nl80211\nssid2={name.encode().hex()}\ncountry_code=BD\nhw_mode=g\n"
+        f.write(f"interface={AP}\ndriver=nl80211\nssid2={name.encode().hex()}\ncountry_code={country()}\nhw_mode=g\n"
                 f"channel=6\nieee80211n=1\nwmm_enabled=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\n"
                 f"wpa_passphrase={password}\n")
     subprocess.run(["ip", "addr", "flush", "dev", AP])
@@ -296,7 +306,7 @@ def hotspot():
     # the phone screen turns to the tab Network, where its name, password and code are,
     # unless someone is using the menu of the buttons
     if not os.path.exists("/run/phone-menu/state.json"):
-        subprocess.run(["runuser", "-u", "sifat", "--", "tmux", "-L", "phone", "select-window", "-t", "phone:Network"],
+        subprocess.run(["runuser", "-u", USER, "--", "tmux", "-L", "phone", "select-window", "-t", "phone:Network"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     stop = threading.Event()
